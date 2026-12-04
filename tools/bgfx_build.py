@@ -206,7 +206,7 @@ def bgfx_build(n: Writer, target: BgfxTarget) -> List[Path]:
         # 12's are newer than the Windows SDK's)
         "windows": ["-D_CRT_SECURE_NO_WARNINGS", "-D_HAS_EXCEPTIONS=0", "-DNOMINMAX", "-DWIN32_LEAN_AND_MEAN",
                     f"-I{bgfx / '3rdparty/directx-headers/include/directx'}"],
-        "windows_uwp": ["-DWINAPI_FAMILY=WINAPI_FAMILY_APP", "-D_WIN32_WINNT=0x0A00", "-fms-runtime-lib=dll",
+        "windows_uwp": ["-DWINAPI_FAMILY=WINAPI_FAMILY_APP", "-D_WIN32_WINNT=0x0A00", "-DBGFX_CONFIG_VIDEO=0", "-fms-runtime-lib=dll",
                         "-D_CRT_SECURE_NO_WARNINGS", "-D_HAS_EXCEPTIONS=0", "-DNOMINMAX", "-DWIN32_LEAN_AND_MEAN",
                         f"-I{bgfx / '3rdparty/directx-headers/include/directx'}"],
     }[target.platform]
