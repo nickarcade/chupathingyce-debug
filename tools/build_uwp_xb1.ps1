@@ -9,6 +9,8 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $buildDir = if ([System.IO.Path]::IsPathRooted($BuildDirectory)) { $BuildDirectory } else { Join-Path $repoRoot $BuildDirectory }
 
+. (Join-Path $PSScriptRoot "with_uwp_msvc.ps1")
+
 $cmakeArgs = @(
     "-S", (Join-Path $repoRoot "port\uwp-xb1"),
     "-B", $buildDir,

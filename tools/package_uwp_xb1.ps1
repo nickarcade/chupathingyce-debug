@@ -12,8 +12,10 @@ $buildDir = if ([System.IO.Path]::IsPathRooted($BuildDirectory)) { $BuildDirecto
 $outDir = if ([System.IO.Path]::IsPathRooted($OutputDirectory)) { $OutputDirectory } else { Join-Path $repoRoot $OutputDirectory }
 $stageDir = Join-Path $buildDir "msix-stage"
 
+. (Join-Path $PSScriptRoot "with_uwp_msvc.ps1")
+
 if (-not $env:WindowsSdkDir -or -not $env:WindowsSDKVersion) {
-    throw "Windows SDK environment variables not set. Run inside an MSVC x64 UWP developer shell."
+    throw "Windows SDK environment variables not set after vcvarsall.bat x64 uwp."
 }
 
 $sdkBin = Join-Path $env:WindowsSdkDir ("bin\" + $env:WindowsSDKVersion + "x64")
