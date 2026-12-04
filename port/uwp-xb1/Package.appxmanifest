@@ -29,12 +29,12 @@
       MaxVersionTested="10.0.26100.0" />
     <PackageDependency
       Name="Microsoft.VCLibs.140.00"
-      MinVersion="14.0.33519.0"
+      MinVersion="14.0.0.0"
       Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US" />
   </Dependencies>
 
   <Resources>
-    <Resource Language="en-US" />
+    <Resource Language="en-us" />
   </Resources>
 
   <Applications>
