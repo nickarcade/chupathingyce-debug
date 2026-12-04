@@ -15,6 +15,8 @@ $cmakeArgs = @(
     "-S", (Join-Path $repoRoot "port\uwp-xb1"),
     "-B", $buildDir,
     "-G", "Ninja",
+    "-DCMAKE_SYSTEM_NAME=WindowsStore",
+    "-DCMAKE_SYSTEM_VERSION=10.0",
     "-DCMAKE_BUILD_TYPE=$Configuration",
     "-DHALO_UWP_XB1=ON",
     "-DHALO_D3D11_FL10_1=ON",
@@ -25,7 +27,7 @@ if ($Sdl3Root -and (Test-Path $Sdl3Root)) {
     $cmakeArgs += "-DUWP_XB1_SDL3_ROOT=$Sdl3Root"
 }
 
-Write-Host "Configuring Xbox One UWP (D3D11 FL 10_1) in $buildDir..."
+Write-Host "Configuring Xbox One UWP (WindowsStore / D3D11 FL 10_1) in $buildDir..."
 & cmake @cmakeArgs
 if ($LASTEXITCODE -ne 0) { throw "CMake configure failed." }
 

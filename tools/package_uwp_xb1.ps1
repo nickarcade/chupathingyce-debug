@@ -29,8 +29,14 @@ New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 if (Test-Path $stageDir) { Remove-Item -Recurse -Force $stageDir }
 New-Item -ItemType Directory -Force -Path (Join-Path $stageDir "Assets") | Out-Null
 
-# Ensure manifest assets exist
-& python (Join-Path $repoRoot "tools\generate_uwp_xb1_assets.py") (Join-Path $stageDir "Assets")
+$assetScript = Join-Path $repoRoot "tools\generate_uwp_xb1_assets.py"
+if (Get-Command "python" -ErrorAction SilentlyContinue) {
+    & python $assetScript (Join-Path $stageDir "Assets")
+} elseif (Get-Command "py" -ErrorAction SilentlyContinue) {
+    & py -3 $assetScript (Join-Path $stageDir "Assets")
+} else {
+    throw "Neither python nor py was found in PATH."
+}
 if ($LASTEXITCODE -ne 0) { throw "Asset generation failed." }
 
 Copy-Item (Join-Path $repoRoot "port\uwp-xb1\Package.appxmanifest") (Join-Path $stageDir "AppxManifest.xml")
@@ -75,7 +81,7 @@ Export-PfxCertificate -Cert $cert -FilePath $pfxPath -Password $pwd | Out-Null
 Export-Certificate -Cert $cert -FilePath $cerPath | Out-Null
 
 Write-Host "Signing MSIX with SHA-256..."
-& $signTool sign /fd SHA256 /a /f $pfxPath /p "chupathingy-dev" $msixPath
+& $signTool sign /fd SHA256 /f $pfxPath /p "chupathingy-dev" $msixPath
 if ($LASTEXITCODE -ne 0) { throw "SignTool failed." }
 
 Write-Host "Packaged and signed: $msixPath"

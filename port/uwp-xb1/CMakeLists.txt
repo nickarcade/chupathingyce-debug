@@ -11,6 +11,16 @@ option(HALO_D3D11_FL10_1 "Cap Direct3D 11 device creation to Feature Level 10_1"
 option(UWP_XB1_STANDALONE_SMOKE "Build Stage-1 Xbox One UWP Game Mode + D3D11 FL 10_1 hardware bring-up app" ON)
 set(UWP_XB1_SDL3_ROOT "" CACHE PATH "Optional path to prebuilt XboxEmulationHub/SDL3-uwp (include + lib/x64/store)")
 
+set(UWP_XB1_COMMON_DEFS
+    WINAPI_FAMILY=WINAPI_FAMILY_APP
+    _WIN32_WINNT=0x0A00
+    NTDDI_VERSION=0x0A00000C
+    _CRT_SECURE_NO_WARNINGS
+    NOMINMAX
+    $<$<BOOL:${HALO_UWP_XB1}>:HALO_XBOX_UWP=1>
+    $<$<BOOL:${HALO_D3D11_FL10_1}>:HALO_D3D11_FL10_1=1>
+)
+
 add_library(uwp_xb1_platform STATIC
     uwp_xb1_compat.c
     uwp_xb1_host.cpp
@@ -20,16 +30,10 @@ target_include_directories(uwp_xb1_platform PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
-target_compile_definitions(uwp_xb1_platform PUBLIC
-    WINAPI_FAMILY=WINAPI_FAMILY_APP
-    _CRT_SECURE_NO_WARNINGS
-    NOMINMAX
-    $<$<BOOL:${HALO_UWP_XB1}>:HALO_XBOX_UWP=1>
-    $<$<BOOL:${HALO_D3D11_FL10_1}>:HALO_D3D11_FL10_1=1>
-)
+target_compile_definitions(uwp_xb1_platform PUBLIC ${UWP_XB1_COMMON_DEFS})
 
 target_compile_options(uwp_xb1_platform PRIVATE
-    $<$<COMPILE_LANGUAGE:CXX>:/EHsc /await>
+    $<$<COMPILE_LANGUAGE:CXX>:/EHsc /permissive->
 )
 
 target_link_libraries(uwp_xb1_platform PUBLIC
@@ -55,15 +59,11 @@ if(UWP_XB1_STANDALONE_SMOKE)
         uwp_xb1_compat.c
     )
     target_compile_definitions(chupathingyce_xb1 PRIVATE
-        WINAPI_FAMILY=WINAPI_FAMILY_APP
-        _CRT_SECURE_NO_WARNINGS
-        NOMINMAX
-        HALO_XBOX_UWP=1
-        HALO_D3D11_FL10_1=1
+        ${UWP_XB1_COMMON_DEFS}
         UWP_XB1_STANDALONE_SMOKE=1
     )
     target_compile_options(chupathingyce_xb1 PRIVATE
-        $<$<COMPILE_LANGUAGE:CXX>:/EHsc /await>
+        $<$<COMPILE_LANGUAGE:CXX>:/EHsc /permissive->
     )
     target_link_libraries(chupathingyce_xb1 PRIVATE
         WindowsApp.lib
@@ -81,6 +81,8 @@ if(UWP_XB1_STANDALONE_SMOKE)
     endif()
     set_target_properties(chupathingyce_xb1 PROPERTIES
         VS_WINRT_COMPONENT OFF
-        LINK_FLAGS "/APPCONTAINER"
     )
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
+        set_target_properties(chupathingyce_xb1 PROPERTIES LINK_FLAGS "/APPCONTAINER")
+    endif()
 endif()
