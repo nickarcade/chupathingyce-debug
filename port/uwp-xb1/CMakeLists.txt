@@ -4,7 +4,8 @@ project(ChupathingyCE_XB1_UWP LANGUAGES C CXX)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
+# UWP (VC\Tools\MSVC\...\lib\x64\store) ships only DLL CRT import libs (/MD), not static libcmt.lib (/MT).
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
 
 option(HALO_UWP_XB1 "Enable Xbox One (2013 Jaguar APU) UWP target defines" ON)
 option(HALO_D3D11_FL10_1 "Cap Direct3D 11 device creation to Feature Level 10_1" ON)
