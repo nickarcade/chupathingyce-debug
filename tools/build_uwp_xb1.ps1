@@ -52,7 +52,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "configure.py failed with exit code $LASTEXITCODE" }
 
     Write-Host "Building full ChupathingyCE Xbox One UWP D3D11 engine (ninja uwp64)..."
-    & ninja uwp64
+    & ninja -k 0 uwp64
     if ($LASTEXITCODE -ne 0) { throw "ninja uwp64 failed with exit code $LASTEXITCODE" }
 } finally {
     Pop-Location

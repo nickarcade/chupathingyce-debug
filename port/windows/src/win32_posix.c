@@ -209,6 +209,10 @@ frame: there is no chain to follow); the return addresses, at most count,
 go to frames. Also the crash reports' (win32_memory_watch.c). */
 int win32_unwind(CONTEXT *context, void **frames, int count)
 {
+#ifdef HALO_XBOX_UWP
+	(void)context; (void)frames; (void)count;
+	return 0;
+#else
 	int captured = 0;
 
 	while (captured < count)
@@ -239,6 +243,7 @@ int win32_unwind(CONTEXT *context, void **frames, int count)
 		frames[captured++] = (void *)context->Rip;
 	}
 	return captured;
+#endif
 }
 
 /* <execinfo.h>'s, for the 64-bit game's stack dumps
@@ -247,11 +252,16 @@ get_return_eip): the return addresses of the calls that led here, the one
 into the caller first */
 __attribute__((noinline)) int backtrace(void **frames, int count)
 {
+#ifdef HALO_XBOX_UWP
+	(void)frames; (void)count;
+	return 0;
+#else
 	CONTEXT context;
 
 	/* (a place in this function: the first frame unwound is its own) */
 	RtlCaptureContext(&context);
 	return win32_unwind(&context, frames, count);
+#endif
 }
 #endif
 
@@ -398,7 +408,11 @@ int pthread_join(pthread_t thread, void **value)
 		*value = NULL;
 	if (!handle)
 		return 0;
+#ifdef HALO_XBOX_UWP
+	WaitForSingleObjectEx(handle, INFINITE, FALSE);
+#else
 	WaitForSingleObject(handle, INFINITE);
+#endif
 	CloseHandle(handle);
 	return 0;
 }
@@ -485,7 +499,11 @@ static CRITICAL_SECTION *mutex_section(pthread_mutex_t *mutex)
 
 		if (!created)
 			abort();
+#ifdef HALO_XBOX_UWP
+		InitializeCriticalSectionEx(created, 0, 0);
+#else
 		InitializeCriticalSection(created);
+#endif
 		section = InterlockedCompareExchangePointer(&mutex->section, created, NULL);
 		if (section)
 		{
@@ -857,6 +875,16 @@ unsigned long mmap_last_error(char *text, size_t size)
 {
 	DWORD length = 0;
 
+#ifdef HALO_XBOX_UWP
+	(void)length;
+	if (size)
+	{
+		if (mman_windows_error)
+			snprintf(text, size, "Windows error %lu", (unsigned long)mman_windows_error);
+		else
+			text[0] = 0;
+	}
+#else
 	if (size && mman_windows_error)
 	{
 		length = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
@@ -870,6 +898,7 @@ unsigned long mmap_last_error(char *text, size_t size)
 	}
 	if (size)
 		text[length] = 0;
+#endif
 	return mman_windows_error;
 }
 
