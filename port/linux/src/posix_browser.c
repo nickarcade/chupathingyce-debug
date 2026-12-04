@@ -113,7 +113,11 @@ static void load_certificates(void)
 		certificates_loaded = 1;
 		return;
 	}
-#if defined(_WIN32) && !defined(HALO_XBOX_UWP)
+#if defined(HALO_XBOX_UWP)
+	/* Xbox UWP AppContainer cannot call CertOpenSystemStoreW (crypt32);
+	   certificates can still be supplied via SSL_CERT_FILE above. */
+	(void)index;
+#elif defined(_WIN32)
 	/* Windows' certificate authorities: its store's (a certificate it
 	cannot read skipped) */
 	{
