@@ -156,6 +156,30 @@ PSOut main() {{
             fs_dxbc = compile_hlsl(fxc, "ps_4_0", fs_hlsl, workdir, f"fs_clear{n}")
             patch_bin_header(bgfx_src / f"fs_clear{n}.bin.h", f"fs_clear{n}_dxbc", fs_dxbc)
 
+        vs_resolve_hlsl = """\
+float4 main(uint id : SV_VertexID) : SV_POSITION {
+    return float4(id == 1 ? 3.0 : -1.0, id == 2 ? 3.0 : -1.0, 0.0, 1.0);
+}
+"""
+        fs_resolve_hlsl = """\
+Texture2DMS<float4> bgfx_texDepthMs : register(t0);
+float main(float4 pos : SV_POSITION) : SV_Depth {
+    return bgfx_texDepthMs.Load(int2(pos.xy), 0).x;
+}
+"""
+        fs_resolve_array_hlsl = """\
+Texture2DMSArray<float4> bgfx_texDepthMs : register(t0);
+float main(float4 pos : SV_POSITION) : SV_Depth {
+    return bgfx_texDepthMs.Load(int3(pos.xy, 0), 0).x;
+}
+"""
+        vs_rd_dxbc = compile_hlsl(fxc, "vs_4_1", vs_resolve_hlsl, workdir, "vs_resolve_depth")
+        patch_bin_header(bgfx_src / "vs_resolve_depth.bin.h", "vs_resolve_depth_dxbc", vs_rd_dxbc)
+        fs_rd_dxbc = compile_hlsl(fxc, "ps_4_1", fs_resolve_hlsl, workdir, "fs_resolve_depth")
+        patch_bin_header(bgfx_src / "fs_resolve_depth.bin.h", "fs_resolve_depth_dxbc", fs_rd_dxbc)
+        fs_rda_dxbc = compile_hlsl(fxc, "ps_4_1", fs_resolve_array_hlsl, workdir, "fs_resolve_depth_array")
+        patch_bin_header(bgfx_src / "fs_resolve_depth_array.bin.h", "fs_resolve_depth_array_dxbc", fs_rda_dxbc)
+
     return 0
 
 
