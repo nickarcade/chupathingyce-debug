@@ -296,4 +296,23 @@ extern "C" int SDL_main(int, char **)
     return halo_uwp_main();
 }
 
+namespace bx {
+struct WriterI;
+class Error;
+}
+
+namespace bimg {
+struct WicContainer {
+    enum Enum { Png };
+};
+struct TextureFormat {
+    enum Enum { Unknown };
+};
+int32_t imageEncodeWic(bx::WriterI *, WicContainer::Enum, uint32_t, uint32_t, uint32_t,
+                       const void *, TextureFormat::Enum, bool, bx::Error *)
+{
+    return 0;
+}
+} // namespace bimg
+
 #endif
