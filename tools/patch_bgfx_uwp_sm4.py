@@ -83,7 +83,7 @@ def main() -> int:
     print(f"Using fxc: {fxc}")
 
     vs_clear_hlsl = """\
-cbuffer $Globals : register(b0) { float4 bgfx_clear_depth; };
+cbuffer ClearCB : register(b0) { float4 bgfx_clear_depth; };
 float4 main(float3 a_position : POSITION) : SV_POSITION {
     return float4(a_position.xy, bgfx_clear_depth.x, 1.0);
 }
@@ -98,7 +98,7 @@ float4 main(float3 a_position : POSITION) : SV_POSITION {
             fields = "\n".join(f"    float4 rt{i} : SV_Target{i};" for i in range(n + 1))
             assigns = "\n".join(f"    o.rt{i} = bgfx_clear_color[{i}];" for i in range(n + 1))
             fs_hlsl = f"""\
-cbuffer $Globals : register(b0) {{ float4 bgfx_clear_color[8]; }};
+cbuffer ClearCB : register(b0) {{ float4 bgfx_clear_color[8]; }};
 struct PSOut {{
 {fields}
 }};
