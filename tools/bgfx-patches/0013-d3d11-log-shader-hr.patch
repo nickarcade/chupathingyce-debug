@@ -1,0 +1,34 @@
+diff --git a/src/renderer_d3d11.cpp b/src/renderer_d3d11.cpp
+index c196d53..e4a1b2c 100644
+--- a/src/renderer_d3d11.cpp
++++ b/src/renderer_d3d11.cpp
+@@ -4810,20 +4810,23 @@
+ 
+ 		if (isShaderType(magic, 'F') )
+ 		{
+-			DX_CHECK(s_renderD3D11->m_device->CreatePixelShader(code, shaderSize, NULL, &m_pixelShader) );
+-			BGFX_FATAL(NULL != m_ptr, bgfx::Fatal::InvalidShader, "Failed to create fragment shader.");
++			HRESULT hr = s_renderD3D11->m_device->CreatePixelShader(code, shaderSize, NULL, &m_pixelShader);
++			DX_CHECK(hr);
++			BGFX_FATAL(NULL != m_ptr, bgfx::Fatal::InvalidShader, "Failed to create fragment shader (hr=0x%08x, size=%u).", (uint32_t)hr, shaderSize);
+ 		}
+ 		else if (isShaderType(magic, 'V') )
+ 		{
+ 			m_hash = bx::hash<bx::HashMurmur2A>(code, shaderSize);
+ 			m_code = copy(code, shaderSize);
+ 
+-			DX_CHECK(s_renderD3D11->m_device->CreateVertexShader(code, shaderSize, NULL, &m_vertexShader) );
+-			BGFX_FATAL(NULL != m_ptr, bgfx::Fatal::InvalidShader, "Failed to create vertex shader.");
++			HRESULT hr = s_renderD3D11->m_device->CreateVertexShader(code, shaderSize, NULL, &m_vertexShader);
++			DX_CHECK(hr);
++			BGFX_FATAL(NULL != m_ptr, bgfx::Fatal::InvalidShader, "Failed to create vertex shader (hr=0x%08x, size=%u, hash=0x%08x).", (uint32_t)hr, shaderSize, m_hash);
+ 		}
+ 		else if (isShaderType(magic, 'C') )
+ 		{
+-			DX_CHECK(s_renderD3D11->m_device->CreateComputeShader(code, shaderSize, NULL, &m_computeShader) );
+-			BGFX_FATAL(NULL != m_ptr, bgfx::Fatal::InvalidShader, "Failed to create compute shader.");
++			HRESULT hr = s_renderD3D11->m_device->CreateComputeShader(code, shaderSize, NULL, &m_computeShader);
++			DX_CHECK(hr);
++			BGFX_FATAL(NULL != m_ptr, bgfx::Fatal::InvalidShader, "Failed to create compute shader (hr=0x%08x, size=%u).", (uint32_t)hr, shaderSize);
+ 		}
+ 
