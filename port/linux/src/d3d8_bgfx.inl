@@ -1459,7 +1459,8 @@ static BOOL bg_dxbc_available(void)
 	library = (SDL_SharedObject *)win32_system_library("d3dcompiler_47.dll");
 	if (library)
 	{
-		bg_d3d_compiler = (bg_d3d_compile)SDL_LoadFunction(library, "D3DCompile");
+		extern void *win32_library_symbol(void *module, const char *name);
+		bg_d3d_compiler = (bg_d3d_compile)win32_library_symbol(library, "D3DCompile");
 		win32_library_identity(library, bg_d3d_compiler_identity, sizeof(bg_d3d_compiler_identity));
 		platform_log("bgfx: d3dcompiler_47.dll %s", bg_d3d_compiler_identity);
 	}

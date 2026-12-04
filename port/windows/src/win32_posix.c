@@ -47,6 +47,11 @@ void *win32_system_library(const char *name)
 #endif
 }
 
+void *win32_library_symbol(void *module, const char *name)
+{
+	return module && name ? (void *)GetProcAddress((HMODULE)module, name) : NULL;
+}
+
 void win32_library_identity(void *module, char *text, unsigned long size)
 {
 #ifdef HALO_XBOX_UWP
