@@ -44,7 +44,7 @@ stencil write mask rides in the back stencil's read mask, as bgfx reads it. The 
 #endif
 /* bgfx's OpenGL renderer: in the Windows and Linux builds, not macOS's,
 FreeBSD's or Android's (tools/bgfx_build.py) */
-#if defined(__APPLE__) || defined(HALO_ANDROID) || defined(__FreeBSD__)
+#if defined(__APPLE__) || defined(HALO_ANDROID) || defined(__FreeBSD__) || defined(HALO_XBOX_UWP)
 #define BG_HAS_GL 0
 #else
 #define BG_HAS_GL 1
@@ -1369,7 +1369,11 @@ static char *bg_hlsl(const unsigned int *words, unsigned long word_count, BOOL f
 			SPVC_SUCCESS)
 		goto done;
 	spvc_compiler_create_compiler_options(compiler, &options);
+#ifdef HALO_XBOX_UWP
+	spvc_compiler_options_set_uint(options, SPVC_COMPILER_OPTION_HLSL_SHADER_MODEL, 41);
+#else
 	spvc_compiler_options_set_uint(options, SPVC_COMPILER_OPTION_HLSL_SHADER_MODEL, 50);
+#endif
 	/* (Direct3D has no point size: the vertex shaders' gl_PointSize is
 	left out, as Direct3D 11 draws points one pixel wide) */
 	spvc_compiler_options_set_bool(options, SPVC_COMPILER_OPTION_HLSL_POINT_SIZE_COMPAT, SPVC_TRUE);
@@ -1472,8 +1476,13 @@ static unsigned int *bg_dxbc(const char *hlsl, BOOL fragment, unsigned long *siz
 	long result;
 
 	*size = 0;
+#ifdef HALO_XBOX_UWP
+	result = bg_d3d_compiler(hlsl, strlen(hlsl), fragment ? "pixel" : "vertex", NULL, NULL, "main",
+		fragment ? "ps_4_1" : "vs_4_1", BG_D3DCOMPILE_FLAGS, 0, &code, &errors);
+#else
 	result = bg_d3d_compiler(hlsl, strlen(hlsl), fragment ? "pixel" : "vertex", NULL, NULL, "main",
 		fragment ? "ps_5_0" : "vs_5_0", BG_D3DCOMPILE_FLAGS, 0, &code, &errors);
+#endif
 	if (result >= 0 && code)
 	{
 		size_t length = code->table->buffer_size(code);
@@ -9538,7 +9547,7 @@ static const char *bg_renderer_name(void)
 	}
 }
 
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(HALO_XBOX_UWP)
 #include "bgfx_vulkan_check.inl"
 #endif
 
@@ -9716,6 +9725,8 @@ static BOOL bg_start(bgfx_renderer_type_t type, int width, int height)
 				view = SDL_Metal_CreateView(bg.window);
 			init.swapChain.nwh = view ? SDL_Metal_GetLayer(view) : NULL;
 		}
+#elif defined(HALO_XBOX_UWP)
+		init.swapChain.nwh = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WINRT_WINDOW_POINTER, NULL);
 #elif defined(_WIN32)
 		init.swapChain.nwh = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
 #elif defined(HALO_ANDROID)
@@ -9777,7 +9788,7 @@ static BOOL bg_start(bgfx_renderer_type_t type, int width, int height)
 		platform_log("bgfx: the window has no handle for %s", bgfx_get_renderer_name(init.type));
 		return FALSE;
 	}
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(HALO_XBOX_UWP)
 	/* (a computer without a working Vulkan, or with a driver the blocklist
 	names, draws with OpenGL: bgfx_vulkan_check.inl) */
 #ifdef HALO_ANDROID
@@ -9924,6 +9935,8 @@ static BOOL bg_initialize(void)
 
 #if defined(__APPLE__)
 		started = bg_start(BGFX_RENDERER_TYPE_METAL, width, height);
+#elif defined(HALO_XBOX_UWP)
+		started = bg_start(BGFX_RENDERER_TYPE_DIRECT3D11, width, height);
 #else
 		{
 			static const bgfx_renderer_type_t types[NUMBER_OF_BG_BACKENDS] =

@@ -1,9 +1,8 @@
 param(
     [ValidateSet("Debug", "Release")]
     [string]$Configuration = "Release",
-    [string]$BuildDirectory = "build\uwp-xb1",
-    [string]$OutputDirectory = "dist\uwp-xb1",
-    [string]$Sdl3Root = ""
+    [string]$BuildDirectory = "build\uwp64",
+    [string]$OutputDirectory = "dist\uwp-xb1"
 )
 
 $ErrorActionPreference = "Stop"
@@ -43,25 +42,35 @@ Copy-Item (Join-Path $repoRoot "port\uwp-xb1\Package.appxmanifest") (Join-Path $
 
 $exePath = Join-Path $buildDir "chupathingyce_xb1.exe"
 if (-not (Test-Path $exePath)) {
-    $exePath = Join-Path $buildDir "$Configuration\chupathingyce_xb1.exe"
-}
-if (-not (Test-Path $exePath)) {
-    throw "Built executable not found in $buildDir"
+    throw "Built executable not found at $exePath"
 }
 Copy-Item $exePath $stageDir
 
-Get-ChildItem -Path (Split-Path -Parent $exePath) -Filter "*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
-    Copy-Item $_.FullName $stageDir
+foreach ($extra in @("SDL3.dll", "brokers.txt", "chupathingyce_xb1.winmd")) {
+    $src = Join-Path $buildDir $extra
+    if (Test-Path $src) {
+        Copy-Item $src $stageDir
+    }
 }
 
-if ($Sdl3Root -and (Test-Path (Join-Path $Sdl3Root "bin\SDL3.dll"))) {
-    Copy-Item (Join-Path $Sdl3Root "bin\SDL3.dll") $stageDir
+$d3dCompilerCandidates = @(
+    (Join-Path $env:WindowsSdkDir "Redist\D3D\x64\d3dcompiler_47.dll"),
+    (Join-Path $sdkBin "d3dcompiler_47.dll")
+)
+$d3dCompiler = $d3dCompilerCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $d3dCompiler) {
+    throw "d3dcompiler_47.dll not found in Windows SDK ($($d3dCompilerCandidates -join ', '))"
 }
+Copy-Item $d3dCompiler (Join-Path $stageDir "d3dcompiler_47.dll")
+Write-Host "Bundled d3dcompiler_47.dll from $d3dCompiler"
 
 $suffix = if ($Configuration -eq "Debug") { "-Debug" } else { "" }
 $msixPath = Join-Path $outDir "ChupathingyCE-XB1-D3D11$suffix.msix"
 $pfxPath = Join-Path $buildDir "xb1-dev.pfx"
 $cerPath = Join-Path $outDir "ChupathingyCE-XB1-D3D11$suffix.cer"
+
+Write-Host "Staged payload:"
+Get-ChildItem -Path $stageDir | Format-Table Name, Length -AutoSize
 
 Write-Host "Packing MSIX: $msixPath"
 & $makeAppx pack /o /d $stageDir /p $msixPath

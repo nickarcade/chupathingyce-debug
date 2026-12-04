@@ -963,7 +963,10 @@ static const struct config_setting config_settings[] =
 #ifdef HALO_BGFX
 /* (the phone's display.renderer is its own, above: one entry a build) */
 #ifndef HALO_VULKAN
-#ifdef HALO_BGFX_TESTER
+#ifdef HALO_XBOX_UWP
+	{ "display.renderer", _config_string, "\"d3d11\"", "HALO_RENDERER", _environment_value, _platform_desktop,
+		"What draws the game on Xbox One UWP: Direct3D 11 (FL 10_1) through bgfx.\n"
+#elif defined(HALO_BGFX_TESTER)
 	/* (a bgfx tester build's, tools/version.py: bgfx by default, OpenGL one
 	choice away on the RENDERER row. Only that build's default: a release or
 	nightly reading the same file still follows its own, OpenGL) */

@@ -114,10 +114,3 @@ const char *uwp_xb1_default_renderer(void)
     return "d3d11";
 }
 
-#if defined(HALO_XBOX_UWP)
-/* Desktop Win32 window-style stub when linking chupathingyce platform code under UWP */
-void win32_window_borderless_styles(void *hwnd)
-{
-    (void)hwnd;
-}
-#endif
