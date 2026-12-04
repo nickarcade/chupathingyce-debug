@@ -82,6 +82,46 @@ def main() -> int:
     fxc = find_fxc()
     print(f"Using fxc: {fxc}")
 
+    vs_debugfont_hlsl = """\
+cbuffer DebugFontCB : register(b0) { float4x4 u_modelViewProj; };
+struct VSIn {
+    float3 a_position : POSITION;
+    float4 a_color0 : COLOR0;
+    float4 a_color1 : COLOR1;
+    float2 a_texcoord0 : TEXCOORD0;
+};
+struct VSOut {
+    float4 pos : SV_POSITION;
+    float4 v_color0 : COLOR0;
+    float4 v_color1 : COLOR1;
+    float2 v_texcoord0 : TEXCOORD0;
+};
+VSOut main(VSIn i) {
+    VSOut o;
+    o.pos = mul(u_modelViewProj, float4(i.a_position, 1.0));
+    o.v_color0 = i.a_color0;
+    o.v_color1 = i.a_color1;
+    o.v_texcoord0 = i.a_texcoord0;
+    return o;
+}
+"""
+
+    fs_debugfont_hlsl = """\
+Texture2D s_texColor : register(t0);
+SamplerState s_texColorSampler : register(s0);
+struct PSIn {
+    float4 pos : SV_POSITION;
+    float4 v_color0 : COLOR0;
+    float4 v_color1 : COLOR1;
+    float2 v_texcoord0 : TEXCOORD0;
+};
+float4 main(PSIn i) : SV_Target0 {
+    float4 color = lerp(i.v_color1, i.v_color0, s_texColor.Sample(s_texColorSampler, i.v_texcoord0).xxxx);
+    if (color.w < 1.0 / 255.0) discard;
+    return color;
+}
+"""
+
     vs_clear_hlsl = """\
 cbuffer ClearCB : register(b0) { float4 bgfx_clear_depth; };
 float4 main(float3 a_position : POSITION) : SV_POSITION {
@@ -91,6 +131,11 @@ float4 main(float3 a_position : POSITION) : SV_POSITION {
 
     with tempfile.TemporaryDirectory(prefix="bgfx_sm4_") as tmp:
         workdir = Path(tmp)
+        vs_df_dxbc = compile_hlsl(fxc, "vs_4_0", vs_debugfont_hlsl, workdir, "vs_debugfont")
+        patch_bin_header(bgfx_src / "vs_debugfont.bin.h", "vs_debugfont_dxbc", vs_df_dxbc)
+        fs_df_dxbc = compile_hlsl(fxc, "ps_4_0", fs_debugfont_hlsl, workdir, "fs_debugfont")
+        patch_bin_header(bgfx_src / "fs_debugfont.bin.h", "fs_debugfont_dxbc", fs_df_dxbc)
+
         vs_dxbc = compile_hlsl(fxc, "vs_4_0", vs_clear_hlsl, workdir, "vs_clear")
         patch_bin_header(bgfx_src / "vs_clear.bin.h", "vs_clear_dxbc", vs_dxbc)
 
