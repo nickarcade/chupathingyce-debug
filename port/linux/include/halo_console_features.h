@@ -584,6 +584,8 @@ compile lines: source/cseries/xbox_address.h).
 #define HALO_CONSOLE_ANIMATION_FRAMES 1
 #define HALO_CONSOLE_FEWER_WALKS 1
 #define HALO_CONSOLE_MARKER_LOOKUPS 1
+#define HALO_CONSOLE_COLLISION_CACHES 1
+#define HALO_CONSOLE_DECODE_IN_MIXER 1
 #endif
 
 #ifdef HALO_SWITCH_CONSOLE

@@ -321,8 +321,11 @@ halved again for each (modern_lighting.c's BLOOM_LEVELS) */
 /* the square in the middle of the 3D view display.hdr's check reads
 (bg_hdr_probe), in pixels */
 #define BG_HDR_PROBE_SIZE 32
-/* each staged vertex is all sixteen input registers, four floats each */
+/* each staged vertex is all sixteen input registers, four floats each;
+streamed draws reading only registers 0..7 use the compact 8-register layout */
 #define BG_VERTEX_BYTES (XGPU_VERTEX_ATTRIBUTE_COUNT * 16)
+#define BG_VERTEX_COMPACT_REGS 8
+#define BG_VERTEX_COMPACT_BYTES (BG_VERTEX_COMPACT_REGS * 16)
 /* the vertex cache: its buckets, the most it holds, how long an unused
 range stays and how a range the game keeps rewriting is left to stream
 (as the OpenGL path's mirror: rewrites no more than BG_VERTEX_REWRITE_FRAMES
@@ -643,6 +646,7 @@ static struct
 	bgfx_texture_format_t depth_format;
 	BOOL depth_stencil;
 	bgfx_vertex_layout_t layout;
+	bgfx_vertex_layout_t layout_8;
 	bgfx_uniform_handle_t uniforms[BG_UNIFORM_COUNT];
 	bgfx_uniform_handle_t samplers[4];
 	/* the Light effects' occlusion volumes' (BG_PLASMA_STAGE) */
@@ -4986,7 +4990,8 @@ static unsigned short bg_program_inputs_used(struct vertex_shader_object *progra
 	return mask;
 }
 
-static void bg_vertices_convert(unsigned char *data, const struct vertex_shader_object *declaration,
+static void bg_vertices_convert_strided(unsigned char *data, unsigned long vertex_bytes,
+	unsigned long max_regs, const struct vertex_shader_object *declaration,
 	unsigned long first, unsigned long vertex_count, unsigned short fill_mask)
 {
 	const struct vertex_element *active_elems[XGPU_VERTEX_ATTRIBUTE_COUNT];
@@ -5004,7 +5009,7 @@ static void bg_vertices_convert(unsigned char *data, const struct vertex_shader_
 		unsigned long stream = element->stream;
 
 		if (!device.streams[stream].data || element->type == D3DVSDT_NONE ||
-			element->reg >= XGPU_VERTEX_ATTRIBUTE_COUNT || (provided & (1U << element->reg)))
+			element->reg >= max_regs || (provided & (1U << element->reg)))
 			continue;
 		provided |= (unsigned short)(1U << element->reg);
 		active_elems[active_count] = element;
@@ -5016,7 +5021,7 @@ static void bg_vertices_convert(unsigned char *data, const struct vertex_shader_
 	fill_mask &= (unsigned short)~provided;
 	if (fill_mask)
 	{
-		for (index = 0; index < XGPU_VERTEX_ATTRIBUTE_COUNT; index++)
+		for (index = 0; index < max_regs; index++)
 		{
 			if (fill_mask & (1U << index))
 				fill_regs[fill_count++] = index;
@@ -5024,7 +5029,7 @@ static void bg_vertices_convert(unsigned char *data, const struct vertex_shader_
 	}
 	for (vertex = 0; vertex < vertex_count; vertex++)
 	{
-		float *out = (float *)(data + vertex * BG_VERTEX_BYTES);
+		float *out = (float *)(data + vertex * vertex_bytes);
 
 		for (index = 0; index < active_count; index++)
 		{
@@ -5037,6 +5042,13 @@ static void bg_vertices_convert(unsigned char *data, const struct vertex_shader_
 			memcpy(out + reg * 4, device.attributes[reg], 4 * sizeof(float));
 		}
 	}
+}
+
+static void bg_vertices_convert(unsigned char *data, const struct vertex_shader_object *declaration,
+	unsigned long first, unsigned long vertex_count, unsigned short fill_mask)
+{
+	bg_vertices_convert_strided(data, BG_VERTEX_BYTES, XGPU_VERTEX_ATTRIBUTE_COUNT, declaration,
+		first, vertex_count, fill_mask);
 }
 
 /* whether a range is kept on the GPU */
@@ -6300,7 +6312,8 @@ static void bg_draw(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long first, 
 		bg_rd_hash_draw(type, program, declaration, immediate, first, vertex_count, indices, index_count);
 	/* (the mipmapped copies of the render targets it samples, made before
 	any of its state is set: they draw) */
-	bg_composites_prepare();
+	if (bg.composites)
+		bg_composites_prepare();
 
 	/* the pixel shader's key (prepare_draw's), the textures first: their
 	sampler types are part of it (bgfx keeps what is set until the submit) */
@@ -6428,22 +6441,40 @@ static void bg_draw(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long first, 
 		bg.skipped++;
 		return;
 	}
+	BOOL compact_stream = !BGFX_HANDLE_IS_VALID(cached) && !BGFX_HANDLE_IS_VALID(cached_dynamic) &&
+		(inputs_used & ~((1U << BG_VERTEX_COMPACT_REGS) - 1U)) == 0;
+	const bgfx_vertex_layout_t *stream_layout = compact_stream ? &bg.layout_8 : &bg.layout;
+	unsigned long stream_stride = compact_stream ? BG_VERTEX_COMPACT_BYTES : BG_VERTEX_BYTES;
+	unsigned long stream_regs = compact_stream ? BG_VERTEX_COMPACT_REGS : XGPU_VERTEX_ATTRIBUTE_COUNT;
+	unsigned long overlay_reserve = (1UL << 20) / stream_stride;
+
 	/* a frame whose transient vertices or indices ran out (a map as dense
 	as SPV3's b30, game issue #1801): the draw's own buffers, made for it and
 	let go after its submit (bgfx keeps them until the frame is drawn), as
 	OpenGL streams any amount. Slower than the transient ones, so only past
 	them; left out only if bgfx has no buffer left to give */
 	if (!BGFX_HANDLE_IS_VALID(cached) && !BGFX_HANDLE_IS_VALID(cached_dynamic) &&
-		bgfx_get_avail_transient_vertex_buffer((uint32_t)(vertex_count + BG_OVERLAY_RESERVE_VERTICES), &bg.layout) <
-			vertex_count + BG_OVERLAY_RESERVE_VERTICES)
+		bgfx_get_avail_transient_vertex_buffer((uint32_t)(vertex_count + overlay_reserve), stream_layout) <
+			vertex_count + overlay_reserve)
 	{
-		const bgfx_memory_t *memory = bgfx_alloc((uint32_t)(vertex_count * BG_VERTEX_BYTES));
+		const bgfx_memory_t *memory = bgfx_alloc((uint32_t)(vertex_count * stream_stride));
 
 		if (immediate)
-			memcpy(memory->data, device.immediate_vertices, vertex_count * BG_VERTEX_BYTES);
+		{
+			if (compact_stream)
+			{
+				unsigned long v;
+				for (v = 0; v < vertex_count; v++)
+					memcpy(memory->data + v * BG_VERTEX_COMPACT_BYTES,
+						(const unsigned char *)device.immediate_vertices + v * BG_VERTEX_BYTES,
+						BG_VERTEX_COMPACT_BYTES);
+			}
+			else
+				memcpy(memory->data, device.immediate_vertices, vertex_count * BG_VERTEX_BYTES);
+		}
 		else
-			bg_vertices_convert(memory->data, declaration, first, vertex_count, inputs_used);
-		own_vertices = bgfx_create_vertex_buffer(memory, &bg.layout, BGFX_BUFFER_NONE);
+			bg_vertices_convert_strided(memory->data, stream_stride, stream_regs, declaration, first, vertex_count, inputs_used);
+		own_vertices = bgfx_create_vertex_buffer(memory, stream_layout, BGFX_BUFFER_NONE);
 		starved = !BGFX_HANDLE_IS_VALID(own_vertices);
 	}
 	if (!starved && generated && bgfx_get_avail_transient_index_buffer((uint32_t)generated, false) < generated)
@@ -6504,11 +6535,22 @@ static void bg_draw(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long first, 
 	}
 	else
 	{
-		bgfx_alloc_transient_vertex_buffer(&vertices, (uint32_t)vertex_count, &bg.layout);
+		bgfx_alloc_transient_vertex_buffer(&vertices, (uint32_t)vertex_count, stream_layout);
 		if (immediate)
-			memcpy(vertices.data, device.immediate_vertices, vertex_count * BG_VERTEX_BYTES);
+		{
+			if (compact_stream)
+			{
+				unsigned long v;
+				for (v = 0; v < vertex_count; v++)
+					memcpy(vertices.data + v * BG_VERTEX_COMPACT_BYTES,
+						(const unsigned char *)device.immediate_vertices + v * BG_VERTEX_BYTES,
+						BG_VERTEX_COMPACT_BYTES);
+			}
+			else
+				memcpy(vertices.data, device.immediate_vertices, vertex_count * BG_VERTEX_BYTES);
+		}
 		else
-			bg_vertices_convert(vertices.data, declaration, first, vertex_count, inputs_used);
+			bg_vertices_convert_strided(vertices.data, stream_stride, stream_regs, declaration, first, vertex_count, inputs_used);
 		bgfx_set_transient_vertex_buffer(0, &vertices, 0, (uint32_t)vertex_count);
 		bg.stat_streamed_vertices += vertex_count;
 	}
@@ -9663,7 +9705,7 @@ static void bg_present(void)
 				uwp_worst_dt = dt;
 			uwp_wait_sum += (frame_end - frame_start);
 			uwp_frames++;
-			if (uwp_frames >= 300 || (frame_end - uwp_window_start) >= 10.0)
+			if (uwp_frames >= 180 || (frame_end - uwp_window_start) >= 5.0)
 			{
 				double elapsed = frame_end - uwp_window_start;
 				const bgfx_stats_t *st = bgfx_get_stats();
@@ -10632,6 +10674,10 @@ static BOOL bg_initialize(void)
 	for (index = 0; index < XGPU_VERTEX_ATTRIBUTE_COUNT; index++)
 		bgfx_vertex_layout_add(&bg.layout, (bgfx_attrib_t)index, 4, BGFX_ATTRIB_TYPE_FLOAT, false, false);
 	bgfx_vertex_layout_end(&bg.layout);
+	bgfx_vertex_layout_begin(&bg.layout_8, BGFX_RENDERER_TYPE_NOOP);
+	for (index = 0; index < BG_VERTEX_COMPACT_REGS; index++)
+		bgfx_vertex_layout_add(&bg.layout_8, (bgfx_attrib_t)index, 4, BGFX_ATTRIB_TYPE_FLOAT, false, false);
+	bgfx_vertex_layout_end(&bg.layout_8);
 	{
 		unsigned char corners[4 * BG_VERTEX_BYTES];
 
