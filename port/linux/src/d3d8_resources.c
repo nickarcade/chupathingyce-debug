@@ -600,11 +600,61 @@ static void dynamic_vertex_buffer_note(const D3DVertexBuffer *buffer, unsigned l
 	}
 }
 
+#ifdef HALO_XBOX_UWP
+#define UWP_TRACKED_VERTEX_BUFFERS 256
+static struct
+{
+	const D3DVertexBuffer *buffer;
+	unsigned long length;
+} uwp_tracked_vbs[UWP_TRACKED_VERTEX_BUFFERS];
+
+static void uwp_tracked_vb_note(const D3DVertexBuffer *buffer, unsigned long length)
+{
+	int index;
+
+	for (index = 0; index < UWP_TRACKED_VERTEX_BUFFERS; index++)
+	{
+		if (!uwp_tracked_vbs[index].buffer)
+		{
+			uwp_tracked_vbs[index].buffer = buffer;
+			uwp_tracked_vbs[index].length = length;
+			return;
+		}
+	}
+}
+
+static unsigned long uwp_tracked_vb_length(const D3DVertexBuffer *buffer)
+{
+	int index;
+
+	for (index = 0; index < UWP_TRACKED_VERTEX_BUFFERS; index++)
+	{
+		if (uwp_tracked_vbs[index].buffer == buffer)
+			return uwp_tracked_vbs[index].length;
+	}
+	return 0;
+}
+
+static void uwp_tracked_vb_forget(const D3DVertexBuffer *buffer)
+{
+	int index;
+
+	for (index = 0; index < UWP_TRACKED_VERTEX_BUFFERS; index++)
+	{
+		if (uwp_tracked_vbs[index].buffer == buffer)
+			memset(&uwp_tracked_vbs[index], 0, sizeof(uwp_tracked_vbs[index]));
+	}
+}
+#endif
+
 /* (D3DResource_Release) */
 static void dynamic_vertex_buffer_forget(const D3DVertexBuffer *buffer)
 {
 	int index;
 
+#ifdef HALO_XBOX_UWP
+	uwp_tracked_vb_forget(buffer);
+#endif
 	for (index = 0; index < DYNAMIC_VERTEX_BUFFERS; index++)
 	{
 		if (dynamic_vertex_buffers[index].buffer == buffer)
@@ -637,6 +687,9 @@ HRESULT WINAPI D3DDevice_CreateVertexBuffer(UINT length, DWORD usage, DWORD fvf,
 	}
 	buffer->Common = D3DCOMMON_TYPE_VERTEXBUFFER | D3DCOMMON_D3DCREATED | 1;
 	buffer->Data = PLATFORM_VIRTUAL_TO_PHYSICAL(memory);
+#ifdef HALO_XBOX_UWP
+	uwp_tracked_vb_note(buffer, length);
+#endif
 	if (usage & D3DUSAGE_DYNAMIC)
 		dynamic_vertex_buffer_note(buffer, length);
 	*result = buffer;
@@ -677,7 +730,9 @@ void WINAPI D3DVertexBuffer_Lock(D3DVertexBuffer *buffer, UINT offset, UINT size
 		{
 			if (++lock_streak >= 3)
 			{
-				unsigned long len = platform_contiguous_block_size(resource_data(buffer->Data));
+				unsigned long len = uwp_tracked_vb_length(buffer);
+				if (!len && size)
+					len = offset + size;
 				if (len)
 					dynamic_vertex_buffer_note(buffer, len);
 				lock_streak = 0;
