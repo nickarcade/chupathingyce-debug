@@ -1401,7 +1401,33 @@ static char *bg_hlsl(const unsigned int *words, unsigned long word_count, BOOL f
 		}
 	}
 	if (spvc_compiler_compile(compiler, &source) == SPVC_SUCCESS && source)
+	{
+#ifdef HALO_XBOX_UWP
+		static int dumped_vs, dumped_ps;
+		if ((!fragment && !dumped_vs) || (fragment && !dumped_ps))
+		{
+			const char *tag = fragment ? "PS_4_1" : "VS_4_1";
+			const char *cur = source;
+			int line_no = 1;
+			if (fragment) dumped_ps = 1; else dumped_vs = 1;
+			platform_log("uwp-hlsl-dump begin %s", tag);
+			while (*cur)
+			{
+				const char *nl = strchr(cur, '\n');
+				size_t len = nl ? (size_t)(nl - cur) : strlen(cur);
+				char line_buf[512];
+				if (len >= sizeof(line_buf)) len = sizeof(line_buf) - 1;
+				memcpy(line_buf, cur, len);
+				line_buf[len] = '\0';
+				platform_log("uwp-hlsl %s:%03d: %s", tag, line_no++, line_buf);
+				if (!nl) break;
+				cur = nl + 1;
+			}
+			platform_log("uwp-hlsl-dump end %s", tag);
+		}
+#endif
 		copy = strdup(source);
+	}
 done:
 	/* (the context's error, copied: it goes with the context) */
 	if (!copy)
@@ -9811,6 +9837,9 @@ static BOOL bg_start(bgfx_renderer_type_t type, int width, int height)
 	init.reset = (uint32_t)bg_reset_flags();
 	/* (only the renderer asked for: the shaders here are only its) */
 	init.fallback = false;
+#ifdef HALO_XBOX_UWP
+	init.debug = true;
+#endif
 	init.limits.maxTransientVbSize = 64u << 20;
 	init.limits.maxTransientIbSize = 8u << 20;
 	/* (HALO_BGFX_TRANSIENT_MB: a smaller transient vertex buffer, in MB, for
