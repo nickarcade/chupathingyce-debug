@@ -2,37 +2,7 @@
 
 <h1 align="center">Chupathingy</h1>
 
-<p align="center"><b>Halo CE: Ported for Everyone.</b></p>
-
-<p align="center">
-<img src="docs/badges/windows.svg" alt="Windows">
-<img src="docs/badges/macos.svg" alt="Mac">
-<img src="docs/badges/linux.svg" alt="Linux">
-<img src="docs/badges/steam-deck.svg" alt="SteamOS">
-<img src="docs/badges/android.svg" alt="Android">
-<img src="docs/badges/freebsd.svg" alt="FreeBSD">
-</p>
-
-<p align="center">
-<sub>In testing</sub><br>
-<img src="docs/badges/xbox.svg" alt="Xbox">
-<img src="docs/badges/xbox-360.svg" alt="Xbox 360">
-<img src="docs/badges/wii-u.svg" alt="Wii U">
-<img src="docs/badges/switch.svg" alt="Switch">
-</p>
-
-<p align="center">
-<sub>Community ports</sub><br>
-<img src="docs/badges/playstation.svg" alt="PSP, Vita, PS3, PS4, PS5">
-<img src="docs/badges/xbox-series.svg" alt="Xbox Series">
-</p>
-
-<p align="center">
-<a href="https://github.com/ChupathingyCE/chupathingyce/releases/latest">Download</a> ·
-<a href="https://chupathingy.org">chupathingy.org</a> ·
-<a href="https://stats.chupathingy.org">Games online now</a> ·
-<a href="https://discord.gg/chupathingy">Discord</a>
-</p>
+<p align="center"><b>Halo CE: Ported for Xbox One</b></p>
 
 <p align="center">
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue" alt="License: GPL-3.0-or-later"></a>
@@ -42,9 +12,9 @@
 
 <p align="center"><img src="docs/screenshots/hero.jpg" width="820" alt="Chupathingy in a multiplayer game"></p>
 
-Chupathingy plays Halo: Combat Evolved on your PC, Mac, Steam Deck, phone and a growing list of consoles, all in the same online games. We want it to be the best place to play Halo content: the Xbox game, Halo PC and Custom Edition maps, MCC's Workshop, and the mods people have made over twenty years.
+Chupathingy for Xbox One plays Halo: Combat Evolved on your original Xbox One as a UWP game in dev mode.
 
-It plays like the Xbox game. Everything extra is a setting. You need your own copy of the game: Chupathingy never includes or downloads Microsoft's files.
+It plays like the Xbox game. Everything extra is a setting. You need your own copy of the game: Chupathingy for Xbox One never includes or downloads Microsoft's files.
 
 ## Get it
 
@@ -90,14 +60,15 @@ The port Chupathingy began as a fork of was made with heavy use of generative AI
 ## License
 
 GPL-3.0-or-later (releases up to 0.7.5d stay CC0); the Steam modules are MIT. Details and the console SDK permission: [docs/license.md](docs/license.md). It gives no rights in Halo or anything else Microsoft owns.
+This fork of Chupathingy, Chupathingy for Xbox One, uses GPL 3.0 license.
 
 ## Credits
 
-Chupathingy was started by [Milenko](https://github.com/MrMilenko).
+Chupathingy was started by [Milenko](https://github.com/MrMilenko). Xbox One UWP Port by [nickarcade](https://github.com/nickarcade)
 
 **Contributors:** [BirchWoodGod](https://github.com/BirchWoodGod), [chestahh](https://github.com/chestahh), [xshxdex98](https://github.com/xshxdex98), [JizzyRivers](https://github.com/JizzyRivers), [thelinkin3000](https://github.com/thelinkin3000), [Renkoto](https://github.com/Renkoto), [JoshRob297](https://github.com/JoshRob297), [HiIAmMoot](https://github.com/HiIAmMoot), [Tyberious](https://github.com/Tyberious), ugoboom ([Zebouski](https://github.com/Zebouski)), [startupfoundry](https://github.com/startupfoundry), [pastudan](https://github.com/pastudan), goatbutt and the OpenH1 team, [hkmodd](https://github.com/hkmodd), mOTA-lEV ([OpenCE-Faber](https://github.com/SutlabSol/OpenCE-Faber)), PeterRichardsonGolf, [FulGerNet](https://github.com/FulGerNet), [oatkrs](https://github.com/oatkrs), [lantos1618](https://github.com/lantos1618), [pfista](https://github.com/pfista), [nsafran1217](https://github.com/nsafran1217), [zimm3rmann](https://github.com/zimm3rmann), [saulob](https://github.com/saulob), [bitmoda](https://github.com/bitmoda) and natsu-anon. Who did what is in the git history and [docs/permissions.md](docs/permissions.md).
 
-**Special thanks:** [bnunu](https://github.com/bnunu) and MrBruh, Sabriel and ugoboom for the Halo PC map reports, Sabriel, roundzabout and Mega for Grifball playtesting, Guven and hispanorum, nickarcade for a security report, and the teams behind [Chimera](https://github.com/SnowyMouse/chimera) (SnowyMouse, Aerocatia, Cambidd; its Lua scripting by JerryBrick, its Lua HUD and menu functions by JerryBrick and Sledmine), [OpenSauce](https://github.com/HaloMods/OpenSauce) (Kornner Studios), [reclaimer](https://github.com/Sigmmma/reclaimer) (Sigmmma), SPV3, HaloNet, the HAC2 map repository and [MacGamingMods](https://macgamingmods.com).
+**Special thanks:** [bnunu](https://github.com/bnunu) and MrBruh, Sabriel and ugoboom for the Halo PC map reports, Sabriel, roundzabout and Mega for Grifball playtesting, Guven and hispanorum, [nickarcade](https://github.com/nickarcade) for a security report, and the teams behind [Chimera](https://github.com/SnowyMouse/chimera) (SnowyMouse, Aerocatia, Cambidd; its Lua scripting by JerryBrick, its Lua HUD and menu functions by JerryBrick and Sledmine), [OpenSauce](https://github.com/HaloMods/OpenSauce) (Kornner Studios), [reclaimer](https://github.com/Sigmmma/reclaimer) (Sigmmma), SPV3, HaloNet, the HAC2 map repository and [MacGamingMods](https://macgamingmods.com).
 
 **Testing:** FASTNOOB, FLTHY, Fujibayashi Kyou, Mega, OpenRift, roundzabout, Sabriel, Shadow Phoenix, snapchipper, TanFlo, ugoboom and Wonka.
 
