@@ -6087,9 +6087,21 @@ static void bg_draw(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long first, 
 		static int draw_diag;
 		if (draw_diag < 15)
 		{
-			platform_log("uwp-diag: draw #%d fb=%u rect=%ux%u state=0x%llx vtx=%lu depth=%d",
+			platform_log("uwp-diag: draw #%d fb=%u rect=%ux%u state=0x%llx vtx=%lu idx=%lu gen=%lu depth=%d",
 				draw_diag, (unsigned)bg.framebuffer.idx, (unsigned)rect[2], (unsigned)rect[3],
-				(unsigned long long)state, (unsigned long)vertex_count, (int)has_depth);
+				(unsigned long long)state, (unsigned long)vertex_count, (unsigned long)index_count,
+				(unsigned long)generated, (int)has_depth);
+			if (draw_diag == 4)
+			{
+				struct bg_target *bb = bg_target_get(&device.back_buffer);
+				platform_log("uwp-diag: draw4 bb=%dx%d fmt=%d vp=(%lu,%lu,%lu,%lu %.2f..%.2f) scale=(%.3f,%.3f,%.3f) off=(%.3f,%.3f,%.3f)",
+					bb ? bb->pixel_width : -1, bb ? bb->pixel_height : -1, bb ? (int)bb->format : -1,
+					(unsigned long)device.viewport.X, (unsigned long)device.viewport.Y,
+					(unsigned long)device.viewport.Width, (unsigned long)device.viewport.Height,
+					device.viewport.MinZ, device.viewport.MaxZ,
+					bg_uniforms.viewport_scale[0], bg_uniforms.viewport_scale[1], bg_uniforms.viewport_scale[2],
+					bg_uniforms.viewport_offset[0], bg_uniforms.viewport_offset[1], bg_uniforms.viewport_offset[2]);
+			}
 			draw_diag++;
 		}
 	}
@@ -9169,11 +9181,12 @@ static void bg_present(void)
 #ifdef HALO_XBOX_UWP
 		{
 			static int uwp_present_diag;
-			if (uwp_present_diag < 5)
+			if (uwp_present_diag < 5 || bg.frame == 30)
 			{
-				platform_log("uwp-diag: bg_present #%d window=%d hidden=%d rect=%dx%d frame=%u warm_wait=%d",
+				platform_log("uwp-diag: bg_present #%d window=%d hidden=%d rect=%dx%d frame=%u drawn=%lu skipped=%lu warm_wait=%d",
 					uwp_present_diag, (int)window, (int)bg_window_hidden(),
-					letterbox[2], letterbox[3], (unsigned int)frame_number, (int)bg_jobs.warm_waiting_count);
+					letterbox[2], letterbox[3], (unsigned int)frame_number,
+					(unsigned long)bg.drawn, (unsigned long)bg.skipped, (int)bg_jobs.warm_waiting_count);
 				uwp_present_diag++;
 			}
 		}
