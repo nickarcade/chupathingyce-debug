@@ -2485,7 +2485,7 @@ static unsigned long choose_output_channels(SDL_AudioDeviceID device)
 #endif
 }
 
-#ifdef HALO_CONSOLE_AUDIO_OUTPUT
+#if defined(HALO_CONSOLE_AUDIO_OUTPUT) || defined(HALO_XBOX_UWP)
 /* the port's: plays channels of float samples at rate from mix, called on
 an output thread of its own for each buffer it fills; FALSE if it cannot */
 int console_audio_start(int rate, int channels, void (*mix)(float *output, unsigned long frames));
@@ -2514,8 +2514,17 @@ static void audio_start(void)
 	reverb_initialize();
 
 #ifdef HALO_XBOX_UWP
-	/* SDL3 WinRT audio_stream_open() deadlocks on Xbox One UWP; use silent clock for bring-up */
-	platform_log("sound: skipping SDL audio stream on HALO_XBOX_UWP (silent clock)");
+	/* SDL3 WinRT audio_stream_open() deadlocks on Xbox One UWP; use dedicated MTA WASAPI backend */
+	if (config_boolean("audio.enabled"))
+	{
+		output_channels = 2;
+		if (console_audio_start(OUTPUT_RATE, (int)output_channels, mix))
+		{
+			platform_log("sound: Xbox One UWP MTA WASAPI stereo (%d Hz)", OUTPUT_RATE);
+			return;
+		}
+		platform_log("sound: Xbox One UWP MTA WASAPI failed; falling back to silent clock");
+	}
 #else
 	if (config_boolean("audio.enabled") && platform_sdl_initialize())
 	{

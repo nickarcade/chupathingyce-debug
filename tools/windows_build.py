@@ -872,20 +872,26 @@ def generate_windows_target(n: Writer, sln: Any, target: WindowsTarget) -> None:
             uwp_dir = Path("port/uwp-xb1")
             add_object(uwp_dir / "uwp_xb1_compat.c", f"{win32_cflags} -I{uwp_dir}")
             host_obj = obj_dir / "port/uwp-xb1/uwp_xb1_host.obj"
+            audio_obj = obj_dir / "port/uwp-xb1/uwp_xb1_audio.obj"
             winrt_obj = obj_dir / "port/uwp-xb1/winrt_main.obj"
+            uwp_cpp_flags = " ".join([
+                "/TP", "/std:c++20", "/O2", "/MD", "/EHsc", "/permissive-",
+                "/DWINAPI_FAMILY=WINAPI_FAMILY_APP", "/D_WIN32_WINNT=0x0A00",
+                "/DNOMINMAX", "/D_CRT_SECURE_NO_WARNINGS",
+                "/DHALO_XBOX_UWP=1", "/DHALO_D3D11_FL10_1=1", "/DUWP_XB1_USE_SDL3=1",
+                f"/I{_quote(uwp_dir)}", f"/I{_quote(sdl_include)}",
+            ])
             n.build(
                 outputs=host_obj,
                 rule=f"{prefix}_cl",
                 inputs=uwp_dir / "uwp_xb1_host.cpp",
-                variables={
-                    "clflags": " ".join([
-                        "/TP", "/std:c++20", "/O2", "/MD", "/EHsc", "/permissive-",
-                        "/DWINAPI_FAMILY=WINAPI_FAMILY_APP", "/D_WIN32_WINNT=0x0A00",
-                        "/DNOMINMAX", "/D_CRT_SECURE_NO_WARNINGS",
-                        "/DHALO_XBOX_UWP=1", "/DHALO_D3D11_FL10_1=1", "/DUWP_XB1_USE_SDL3=1",
-                        f"/I{_quote(uwp_dir)}", f"/I{_quote(sdl_include)}",
-                    ])
-                },
+                variables={"clflags": uwp_cpp_flags},
+            )
+            n.build(
+                outputs=audio_obj,
+                rule=f"{prefix}_cl",
+                inputs=uwp_dir / "uwp_xb1_audio.cpp",
+                variables={"clflags": uwp_cpp_flags},
             )
             n.build(
                 outputs=winrt_obj,
@@ -899,7 +905,7 @@ def generate_windows_target(n: Writer, sln: Any, target: WindowsTarget) -> None:
                     ])
                 },
             )
-            objects.extend([host_obj, winrt_obj])
+            objects.extend([host_obj, audio_obj, winrt_obj])
 
         n.build(
             outputs=output,

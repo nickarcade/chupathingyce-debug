@@ -343,7 +343,11 @@ after BG_VERTEX_SEEN_FRAMES. No more than BG_VERTEX_KEPT_MAXIMUM are kept at
 once, well under bgfx's vertex buffers (16384), which the other buffers
 share; past it, a range streams. HALO_BGFX_VERTEX_CACHE=every keeps every
 range at its first draw, as before */
+#ifdef HALO_XBOX_UWP
+#define BG_VERTEX_UNUSED_SECONDS 30.0
+#else
 #define BG_VERTEX_UNUSED_SECONDS 10.0
+#endif
 #define BG_VERTEX_SEEN_FRAMES 60
 #define BG_VERTEX_KEPT_MAXIMUM 8192
 /* a kept range the game writes again (now and then, not each frame) is
@@ -546,7 +550,7 @@ struct bg_texture
 	struct bg_texture *next;
 	DWORD data, format_word, size_word;
 	unsigned long palette_hash;
-	unsigned long address, size, generation;
+	unsigned long address, size, generation, checked_serial;
 	struct xgpu_texture_description description;
 	bgfx_texture_handle_t texture;
 	BOOL created, mipmapped, failed;
@@ -2504,14 +2508,26 @@ static struct bg_shader *bg_vertex_shader(struct vertex_shader_object *program, 
 
 static struct bg_shader *bg_fragment_shader_entry(const struct nv2a_pixel_shader_key *key, int flags)
 {
-	unsigned long hash = (unsigned long)bg_hash(key, sizeof(*key), 14695981039346656037ULL) ^ (unsigned long)flags;
-	struct bg_fragment **bucket = &bg.fragments[hash % BG_SHADER_BUCKETS], *entry;
+	static struct bg_fragment *recent[4];
+	static unsigned long recent_next;
+	unsigned long hash, idx;
+	struct bg_fragment **bucket, *entry;
 	char *glsl;
 
+	for (idx = 0; idx < 4; idx++)
+	{
+		if (recent[idx] && recent[idx]->flags == flags && words_equal(&recent[idx]->key, key, sizeof(*key)))
+			return recent[idx]->shader;
+	}
+	hash = hash_words(key, sizeof(*key)) ^ (unsigned long)flags;
+	bucket = &bg.fragments[hash % BG_SHADER_BUCKETS];
 	for (entry = *bucket; entry; entry = entry->next)
 	{
-		if (entry->hash == hash && entry->flags == flags && !memcmp(&entry->key, key, sizeof(*key)))
+		if (entry->hash == hash && entry->flags == flags && words_equal(&entry->key, key, sizeof(*key)))
+		{
+			recent[recent_next++ & 3] = entry;
 			return entry->shader;
+		}
 	}
 	/* (bgfx's samplers have no LOD bias: the water's ripples' bias,
 	D3DTSS_MIPMAPLODBIAS, is the lookup's, as on OpenGL ES; bg_uniforms sets
@@ -2527,6 +2543,7 @@ static struct bg_shader *bg_fragment_shader_entry(const struct nv2a_pixel_shader
 	free(glsl);
 	entry->next = *bucket;
 	*bucket = entry;
+	recent[recent_next++ & 3] = entry;
 	return entry->shader;
 }
 
@@ -4044,7 +4061,16 @@ static BOOL bg_texture_get(const DWORD *resource, const D3DCOLOR *palette, struc
 	*description = entry->description;
 	if (entry->failed || !entry->size || (entry->retry_frame && bg.frame < entry->retry_frame))
 		return FALSE;
-	generation = memory_watch_generation(entry->address, entry->size);
+	{
+		unsigned long watch_ser = memory_watch_serial();
+		if (entry->generation && entry->checked_serial == watch_ser)
+			generation = entry->generation;
+		else
+		{
+			generation = memory_watch_generation(entry->address, entry->size);
+			entry->checked_serial = watch_ser;
+		}
+	}
 	if (!entry->generation || generation > entry->generation || entry->override_settings != hud_hires_settings())
 	{
 		entry->description.pc_layout = (resource[0] & D3DCOMMON_PORT_PC_LAYOUT) != 0;
@@ -4684,12 +4710,14 @@ struct bg_vertex_entry
 	unsigned long vertex_count;
 	/* the current values standing for the registers the streams leave out */
 	unsigned short provided;
+	unsigned short attributes_mask;
 	float attributes[XGPU_VERTEX_ATTRIBUTE_COUNT][4];
 	bgfx_vertex_buffer_handle_t buffer;
 	/* or, once the game has written it again, a buffer it is converted into
 	in place (BG_VERTEX_DYNAMIC_MAXIMUM) */
 	bgfx_dynamic_vertex_buffer_handle_t dynamic;
 	unsigned long generation;
+	unsigned long checked_serial;
 	unsigned long used_frame, rewritten_frame, volatile_frame;
 	/* the time of its last draw, its draws (up to 2) and the times it was
 	written again (up to 2) */
@@ -4714,33 +4742,81 @@ static unsigned short bg_vertex_provided(const struct vertex_shader_object *decl
 	return provided;
 }
 
-static void bg_vertices_convert(unsigned char *data, const struct vertex_shader_object *declaration,
-	unsigned long first, unsigned long vertex_count)
+/* exact 16-bit bitmask of NV2A input registers v0..v15 read by program's microcode */
+static unsigned short bg_program_inputs_used(struct vertex_shader_object *program)
 {
+	unsigned long index;
+	unsigned short mask = 0;
+
+	if (!program || !program->instructions || !program->instruction_count)
+		return 0xffff;
+	if (program->bg_inputs_used_known)
+		return program->bg_inputs_used;
+	for (index = 0; index < program->instruction_count; index++)
+	{
+		const DWORD *inst = program->instructions + index * 4;
+		unsigned long mac = (inst[1] >> 21) & 0xf;
+		unsigned long ilu = (inst[1] >> 25) & 0x7;
+
+		if (!mac && !ilu)
+			continue;
+		if (((inst[2] >> 26) & 3) == 2 || ((inst[2] >> 11) & 3) == 2 || ((inst[3] >> 28) & 3) == 2)
+			mask |= (unsigned short)(1U << ((inst[1] >> 9) & 0xf));
+	}
+	program->bg_inputs_used = mask;
+	program->bg_inputs_used_known = TRUE;
+	return mask;
+}
+
+static void bg_vertices_convert(unsigned char *data, const struct vertex_shader_object *declaration,
+	unsigned long first, unsigned long vertex_count, unsigned short fill_mask)
+{
+	const struct vertex_element *active_elems[XGPU_VERTEX_ATTRIBUTE_COUNT];
+	const unsigned char *active_base[XGPU_VERTEX_ATTRIBUTE_COUNT];
+	unsigned long active_stride[XGPU_VERTEX_ATTRIBUTE_COUNT];
+	unsigned long active_count = 0;
+	unsigned long fill_regs[XGPU_VERTEX_ATTRIBUTE_COUNT];
+	unsigned long fill_count = 0;
+	unsigned short provided = 0;
 	unsigned long vertex, index;
 
+	for (index = 0; index < declaration->element_count; index++)
+	{
+		const struct vertex_element *element = &declaration->elements[index];
+		unsigned long stream = element->stream;
+
+		if (!device.streams[stream].data || element->type == D3DVSDT_NONE ||
+			element->reg >= XGPU_VERTEX_ATTRIBUTE_COUNT || (provided & (1U << element->reg)))
+			continue;
+		provided |= (unsigned short)(1U << element->reg);
+		active_elems[active_count] = element;
+		active_stride[active_count] = device.streams[stream].stride;
+		active_base[active_count] = (const unsigned char *)PLATFORM_PHYSICAL_TO_VIRTUAL(device.streams[stream].data) +
+			first * device.streams[stream].stride + element->offset;
+		active_count++;
+	}
+	fill_mask &= (unsigned short)~provided;
+	if (fill_mask)
+	{
+		for (index = 0; index < XGPU_VERTEX_ATTRIBUTE_COUNT; index++)
+		{
+			if (fill_mask & (1U << index))
+				fill_regs[fill_count++] = index;
+		}
+	}
 	for (vertex = 0; vertex < vertex_count; vertex++)
 	{
 		float *out = (float *)(data + vertex * BG_VERTEX_BYTES);
-		unsigned short provided = 0;
 
-		for (index = 0; index < declaration->element_count; index++)
+		for (index = 0; index < active_count; index++)
 		{
-			const struct vertex_element *element = &declaration->elements[index];
-			const unsigned char *source;
-
-			if (!device.streams[element->stream].data || element->type == D3DVSDT_NONE ||
-				element->reg >= XGPU_VERTEX_ATTRIBUTE_COUNT || (provided & (1U << element->reg)))
-				continue;
-			provided |= (unsigned short)(1U << element->reg);
-			source = (const unsigned char *)PLATFORM_PHYSICAL_TO_VIRTUAL(device.streams[element->stream].data) +
-				(first + vertex) * device.streams[element->stream].stride + element->offset;
-			bg_vertex_element(element, source, out + element->reg * 4);
+			const struct vertex_element *element = active_elems[index];
+			bg_vertex_element(element, active_base[index] + vertex * active_stride[index], out + element->reg * 4);
 		}
-		for (index = 0; index < XGPU_VERTEX_ATTRIBUTE_COUNT; index++)
+		for (index = 0; index < fill_count; index++)
 		{
-			if (!(provided & (1U << index)))
-				memcpy(out + index * 4, device.attributes[index], 4 * sizeof(float));
+			unsigned long reg = fill_regs[index];
+			memcpy(out + reg * 4, device.attributes[reg], 4 * sizeof(float));
 		}
 	}
 }
@@ -4795,6 +4871,35 @@ static BOOL bg_vertex_entry_unused(const struct bg_vertex_entry *entry)
 /* drops the ranges not drawn from for a while (bg_present) */
 static void bg_vertex_cache_trim(void)
 {
+#ifdef HALO_XBOX_UWP
+	static unsigned long cursor;
+	unsigned long scanned, released = 0;
+
+	for (scanned = 0; scanned < BG_VERTEX_BUCKETS && released < 64; scanned++)
+	{
+		unsigned long bucket = (cursor + scanned) % BG_VERTEX_BUCKETS;
+		struct bg_vertex_entry **link = &bg.vertex_buckets[bucket];
+
+		while (*link)
+		{
+			struct bg_vertex_entry *entry = *link;
+
+			if (bg_vertex_entry_unused(entry))
+			{
+				BOOL kept = bg_vertex_entry_kept(entry);
+				*link = entry->next;
+				bg_vertex_entry_free(entry);
+				if (kept && ++released >= 64)
+					break;
+			}
+			else
+			{
+				link = &entry->next;
+			}
+		}
+	}
+	cursor = (cursor + scanned) % BG_VERTEX_BUCKETS;
+#else
 	unsigned long bucket;
 
 	for (bucket = 0; bucket < BG_VERTEX_BUCKETS; bucket++)
@@ -4816,17 +4921,22 @@ static void bg_vertex_cache_trim(void)
 			}
 		}
 	}
+#endif
 }
 
 /* whether a kept range was made with the current values of the registers
-its streams leave out */
-static BOOL bg_vertex_attributes_match(const struct bg_vertex_entry *entry, unsigned short provided)
+the shader reads that its streams leave out */
+static BOOL bg_vertex_attributes_match(const struct bg_vertex_entry *entry, unsigned short needed)
 {
 	unsigned long index;
 
+	if (!needed)
+		return TRUE;
+	if ((entry->attributes_mask & needed) != needed)
+		return FALSE;
 	for (index = 0; index < XGPU_VERTEX_ATTRIBUTE_COUNT; index++)
 	{
-		if (!(provided & (1U << index)) && memcmp(entry->attributes[index], device.attributes[index], 4 * sizeof(float)))
+		if ((needed & (1U << index)) && memcmp(entry->attributes[index], device.attributes[index], 4 * sizeof(float)))
 			return FALSE;
 	}
 	return TRUE;
@@ -4842,13 +4952,15 @@ int render_enumerate_active(void);
 them: a vertex buffer, or a dynamic one in *dynamic_out; neither when they
 are to stream (outside the contiguous window, rewritten often, or no room) */
 static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shader_object *declaration,
-	unsigned long first, unsigned long vertex_count, bgfx_dynamic_vertex_buffer_handle_t *dynamic_out)
+	unsigned long first, unsigned long vertex_count, unsigned short inputs_used,
+	bgfx_dynamic_vertex_buffer_handle_t *dynamic_out)
 {
 	bgfx_vertex_buffer_handle_t none = BGFX_INVALID_HANDLE;
 	unsigned long previous_use;
 	BOOL to_dynamic = FALSE;
-	unsigned long address[16], stride[16], stream, index, hash, generation = 0;
+	unsigned long address[16], stride[16], stream, index, hash, generation = 0, watch_ser;
 	unsigned short provided = bg_vertex_provided(declaration);
+	unsigned short needed = (unsigned short)(inputs_used & ~provided);
 	struct bg_vertex_entry *entry;
 	const bgfx_memory_t *memory;
 
@@ -4890,7 +5002,7 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 				!memcmp(entry->address, address, sizeof(address)) && !memcmp(entry->stride, stride, sizeof(stride)) &&
 				!memcmp(entry->elements, declaration->elements, declaration->element_count * sizeof(entry->elements[0])))
 			{
-				if (bg_vertex_attributes_match(entry, provided))
+				if (bg_vertex_attributes_match(entry, needed))
 					break;
 				variants++;
 				if (!least_used || entry->used_frame < least_used->used_frame)
@@ -4908,9 +5020,10 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 		if (!entry)
 			return none;
 		/* (the values it is made with: converted below, not a rewrite) */
-		for (index = 0; index < XGPU_VERTEX_ATTRIBUTE_COUNT; index++)
+		entry->attributes_mask = needed;
+		for (index = 0; needed && index < XGPU_VERTEX_ATTRIBUTE_COUNT; index++)
 		{
-			if (!(provided & (1U << index)))
+			if (needed & (1U << index))
 				memcpy(entry->attributes[index], device.attributes[index], 4 * sizeof(float));
 		}
 		entry->declaration = declaration;
@@ -4944,24 +5057,39 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 #endif
 		) || bg.vertex_kept >= BG_VERTEX_KEPT_MAXIMUM))
 		return none;
-	for (stream = 0; stream < 16; stream++)
+	watch_ser = memory_watch_serial();
+	if (bg_vertex_entry_kept(entry) && entry->checked_serial == watch_ser)
 	{
-		if (address[stream])
-		{
-			unsigned long newest = memory_watch_generation(address[stream],
-				stride[stream] ? stride[stream] * vertex_count : 64);
-
-			if (newest > generation)
-				generation = newest;
-		}
+		generation = entry->generation;
 	}
-	/* (the registers the streams leave out are part of the vertices) */
-	for (index = 0; index < XGPU_VERTEX_ATTRIBUTE_COUNT; index++)
+	else
 	{
-		if (!(provided & (1U << index)) && memcmp(entry->attributes[index], device.attributes[index], 4 * sizeof(float)))
+		for (stream = 0; stream < 16; stream++)
 		{
-			memcpy(entry->attributes[index], device.attributes[index], 4 * sizeof(float));
-			generation = ~0UL;
+			if (address[stream])
+			{
+				unsigned long newest = memory_watch_generation(address[stream],
+					stride[stream] ? stride[stream] * vertex_count : 64);
+
+				if (newest > generation)
+					generation = newest;
+			}
+		}
+		entry->checked_serial = watch_ser;
+	}
+	/* (only unprovided registers the shader actually reads are baked in) */
+	if (needed)
+	{
+		for (index = 0; index < XGPU_VERTEX_ATTRIBUTE_COUNT; index++)
+		{
+			if ((needed & (1U << index)) &&
+				(!(entry->attributes_mask & (1U << index)) ||
+				 memcmp(entry->attributes[index], device.attributes[index], 4 * sizeof(float))))
+			{
+				memcpy(entry->attributes[index], device.attributes[index], 4 * sizeof(float));
+				entry->attributes_mask |= (unsigned short)(1U << index);
+				generation = ~0UL;
+			}
 		}
 	}
 	if (bg_vertex_entry_kept(entry) && generation <= entry->generation)
@@ -5025,10 +5153,11 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 	{
 		double start = stats_seconds();
 
-		bg_vertices_convert(memory->data, declaration, first, vertex_count);
+		bg_vertices_convert(memory->data, declaration, first, vertex_count, entry->attributes_mask);
 		bg.account.vertex_seconds += stats_seconds() - start;
 	}
 	entry->generation = generation;
+	entry->checked_serial = memory_watch_serial();
 	if (BGFX_HANDLE_IS_VALID(entry->dynamic))
 	{
 		bgfx_update_dynamic_vertex_buffer(entry->dynamic, 0, memory);
@@ -5845,7 +5974,7 @@ static void bg_rd_hash_draw(D3DPRIMITIVETYPE type, const struct vertex_shader_ob
 			canonical = grown;
 			canonical_count = vertex_count;
 		}
-		bg_vertices_convert(canonical, declaration, first, vertex_count);
+		bg_vertices_convert(canonical, declaration, first, vertex_count, 0xffff);
 		/* (the fault: the first register no stream feeds, in the first
 		vertex) */
 		for (reg = 0; fault == 20 && reg < XGPU_VERTEX_ATTRIBUTE_COUNT; reg++)
@@ -6015,8 +6144,9 @@ static void bg_draw(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long first, 
 		return;
 	}
 #endif
+	unsigned short inputs_used = bg_program_inputs_used(program);
 	if (!immediate && BGFX_HANDLE_IS_VALID(handle))
-		cached = bg_vertex_cache_get(declaration, first, vertex_count, &cached_dynamic);
+		cached = bg_vertex_cache_get(declaration, first, vertex_count, inputs_used, &cached_dynamic);
 #ifdef HALO_SHADER_PREP
 	/* (and it leaves half of the frame's uniform space and transient
 	buffers to the frame that is shown: past it, its draws are left out) */
@@ -6061,7 +6191,7 @@ static void bg_draw(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long first, 
 		if (immediate)
 			memcpy(memory->data, device.immediate_vertices, vertex_count * BG_VERTEX_BYTES);
 		else
-			bg_vertices_convert(memory->data, declaration, first, vertex_count);
+			bg_vertices_convert(memory->data, declaration, first, vertex_count, inputs_used);
 		own_vertices = bgfx_create_vertex_buffer(memory, &bg.layout, BGFX_BUFFER_NONE);
 		starved = !BGFX_HANDLE_IS_VALID(own_vertices);
 	}
@@ -6127,7 +6257,7 @@ static void bg_draw(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long first, 
 		if (immediate)
 			memcpy(vertices.data, device.immediate_vertices, vertex_count * BG_VERTEX_BYTES);
 		else
-			bg_vertices_convert(vertices.data, declaration, first, vertex_count);
+			bg_vertices_convert(vertices.data, declaration, first, vertex_count, inputs_used);
 		bgfx_set_transient_vertex_buffer(0, &vertices, 0, (uint32_t)vertex_count);
 		bg.stat_streamed_vertices += vertex_count;
 	}
