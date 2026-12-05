@@ -9,3 +9,4 @@ This directory holds the UWP Game Mode packaging and Direct3D 11 (`D3D_FEATURE_L
 - **Game Mode:** Enabled via `expandedResources` in `Package.appxmanifest` and verified in Xbox Dev Home (**View details -> App type -> Game**).
 
 - **Build Status:** POSIX `getcwd`/`chdir`/`mkdir`/`rmdir` mapped to UCRT `_getcwd`/`_chdir`/`_mkdir`/`_rmdir` for UWP compilation.
+- **CPU Target:** `-march=btver2` (2013 AMD Jaguar APU), frame-paced `GetWriteWatch`, and dirty-tracked uniforms (`v0.9.2.13`).
