@@ -255,12 +255,12 @@ HALO_CONSOLE_LIGHT_LIMITS); the desktop has the Xbox's look, unlimited */
 #else
 #define DEFAULT_PARTICLE_LIMIT "4096"
 #endif
-#ifdef HALO_CONSOLE_PARTICLE_TICKS
+#if defined(HALO_CONSOLE_PARTICLE_TICKS) || defined(HALO_XBOX_UWP)
 #define DEFAULT_PARTICLE_TICKS "true"
 #else
 #define DEFAULT_PARTICLE_TICKS "false"
 #endif
-#ifdef HALO_CONSOLE_LIGHT_LIMITS
+#if defined(HALO_CONSOLE_LIGHT_LIMITS) || defined(HALO_XBOX_UWP)
 #define DEFAULT_DYNAMIC_LIGHT_LIMIT "8"
 #define DEFAULT_SPECULAR_LIGHT_LIMIT "2"
 #else

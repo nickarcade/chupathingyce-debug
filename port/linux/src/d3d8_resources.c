@@ -554,7 +554,7 @@ void WINAPI D3DSurface_LockRect(D3DSurface *surface, D3DLOCKED_RECT *locked, CON
 writes its moving geometry into, again each frame, as rings): their storage,
 so that a renderer streams their draws for the frame rather than keeping
 each on the GPU (d3d8_dynamic_vertex_data; game issue #2322) */
-#define DYNAMIC_VERTEX_BUFFERS 16
+#define DYNAMIC_VERTEX_BUFFERS 64
 
 static struct
 {
@@ -667,6 +667,29 @@ void WINAPI D3DVertexBuffer_Lock(D3DVertexBuffer *buffer, UINT offset, UINT size
 	(void)flags;
 #endif
 	*data = buffer->Data ? (BYTE *)resource_data(buffer->Data) + offset : NULL;
+#ifdef HALO_XBOX_UWP
+	if (*data && !(flags & D3DLOCK_READONLY) && (buffer->Common & D3DCOMMON_D3DCREATED) &&
+		!d3d8_dynamic_vertex_data(buffer->Data))
+	{
+		static const D3DVertexBuffer *last_locked;
+		static int lock_streak;
+		if (last_locked == buffer)
+		{
+			if (++lock_streak >= 3)
+			{
+				unsigned long len = platform_contiguous_block_size(resource_data(buffer->Data));
+				if (len)
+					dynamic_vertex_buffer_note(buffer, len);
+				lock_streak = 0;
+			}
+		}
+		else
+		{
+			last_locked = buffer;
+			lock_streak = 1;
+		}
+	}
+#endif
 #ifdef HALO_CONSOLE_NO_WRITE_WATCH
 	/* as lock_level: the vertex mirror (d3d8_gl.c) cannot see the write
 	coming, so the lock says it (the detail objects - grass - rebuild their

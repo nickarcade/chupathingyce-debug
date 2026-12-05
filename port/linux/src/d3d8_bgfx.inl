@@ -344,7 +344,7 @@ once, well under bgfx's vertex buffers (16384), which the other buffers
 share; past it, a range streams. HALO_BGFX_VERTEX_CACHE=every keeps every
 range at its first draw, as before */
 #ifdef HALO_XBOX_UWP
-#define BG_VERTEX_UNUSED_SECONDS 30.0
+#define BG_VERTEX_UNUSED_SECONDS 8.0
 #else
 #define BG_VERTEX_UNUSED_SECONDS 10.0
 #endif
@@ -357,7 +357,8 @@ few frames, each of which made a new buffer each time. At most
 BG_VERTEX_DYNAMIC_MAXIMUM of them (bgfx has 4096 dynamic vertex buffers) */
 #ifdef HALO_XBOX_UWP
 #define BG_VERTEX_DYNAMIC_MAXIMUM 256
-#define BG_VERTEX_PROMOTE_DRAWS 6
+#define BG_VERTEX_PROMOTE_DRAWS 12
+#define BG_VERTEX_MIN_CACHE_VERTICES 33
 #define BG_VERTEX_REWRITE_FRAMES 2
 #define BG_VERTEX_VOLATILE_REWRITES 2
 #define BG_VERTEX_VOLATILE_FRAMES 600
@@ -2608,6 +2609,7 @@ are the last map's (their pixels are the new map's now), let go before the
 next texture is made (bg_texture_cache_trim). Kept, they used up bgfx's 4096
 textures after ten or so levels in one session (game issue #2028) */
 static SDL_AtomicInt bg_textures_stale;
+static SDL_AtomicInt bg_vertices_stale;
 
 /* the map whose tags are loaded (cache_files.c, through d3d8_gl.c: on the
 game's thread, which may not be bgfx's), its programs made at the next
@@ -2615,6 +2617,7 @@ frames (bg_warm) */
 static void bg_map_loaded(const char *map)
 {
 	SDL_SetAtomicInt(&bg_textures_stale, 1);
+	SDL_SetAtomicInt(&bg_vertices_stale, 1);
 	pthread_mutex_lock(&bg_jobs.lock);
 	snprintf(bg_jobs.warm_map, sizeof(bg_jobs.warm_map), "%s", map ? map : "");
 	bg_jobs.warm_pending = TRUE;
@@ -2744,6 +2747,7 @@ the Vulkan start note's frames are counted from it (bg_frame_out) */
 static BOOL bg_map_seen;
 
 static void bg_texture_cache_trim(void);
+static void bg_stage_cache_clear(void);
 
 /* the current map's listed programs, a few a frame (bg_present): their
 shaders read from the cache folder (missing ones are left for the draws) */
@@ -4136,6 +4140,7 @@ static void bg_texture_cache_trim(void)
 	if (!SDL_GetAtomicInt(&bg_textures_stale))
 		return;
 	SDL_SetAtomicInt(&bg_textures_stale, 0);
+	bg_stage_cache_clear();
 	for (bucket = 0; bucket < BG_TEXTURE_BUCKETS; bucket++)
 	{
 		struct bg_texture **link = &bg.textures[bucket];
@@ -4232,6 +4237,27 @@ static struct
 	uint32_t flags;
 } bg_stage_textures[D3DTSS_MAXSTAGES];
 
+static struct
+{
+	unsigned long frame;
+	const D3DBaseTexture *texture;
+	DWORD data, format, size, common;
+	const D3DPalette *palette;
+	DWORD palette_data;
+	unsigned long mode;
+	DWORD tss[D3DTSS_MAX];
+	bgfx_texture_handle_t handle;
+	uint32_t flags;
+	unsigned char sampler_type;
+	BOOL coverage_alpha, point_threshold, text_fields;
+	float scale[4];
+} bg_stage_cache[D3DTSS_MAXSTAGES];
+
+static void bg_stage_cache_clear(void)
+{
+	memset(bg_stage_cache, 0, sizeof(bg_stage_cache));
+}
+
 static void bg_apply_textures(void)
 {
 	int stage;
@@ -4260,7 +4286,35 @@ static void bg_bind_textures(struct nv2a_pixel_shader_key *key, float texture_sc
 			key->sampler_type[stage] = mode == 0x11 ? _xgpu_sampler_2d : _xgpu_sampler_none;
 			bg_stage_textures[stage].handle = bg.blank;
 			bg_stage_textures[stage].flags = UINT32_MAX;
+			bg_stage_cache[stage].frame = 0;
 			continue;
+		}
+		{
+			const D3DPalette *pal = device.palettes[stage];
+			DWORD pal_data = pal ? pal->Data : 0;
+			if (bg_stage_cache[stage].frame == bg.frame + 1 &&
+				bg_stage_cache[stage].texture == texture &&
+				bg_stage_cache[stage].data == texture->Data &&
+				bg_stage_cache[stage].format == texture->Format &&
+				bg_stage_cache[stage].size == texture->Size &&
+				bg_stage_cache[stage].common == texture->Common &&
+				bg_stage_cache[stage].palette == pal &&
+				bg_stage_cache[stage].palette_data == pal_data &&
+				bg_stage_cache[stage].mode == mode &&
+				memcmp(bg_stage_cache[stage].tss, D3D__TextureState[stage], sizeof(bg_stage_cache[stage].tss)) == 0)
+			{
+				key->sampler_type[stage] = bg_stage_cache[stage].sampler_type;
+				bg_stage_textures[stage].handle = bg_stage_cache[stage].handle;
+				bg_stage_textures[stage].flags = bg_stage_cache[stage].flags;
+				memcpy(texture_scale[stage], bg_stage_cache[stage].scale, sizeof(texture_scale[stage]));
+				if (stage == 0)
+				{
+					key->coverage_alpha = bg_stage_cache[stage].coverage_alpha;
+					key->point_threshold = bg_stage_cache[stage].point_threshold;
+					key->text_fields = bg_stage_cache[stage].text_fields;
+				}
+				continue;
+			}
 		}
 		xgpu_texture_describe(texture->Format, texture->Size, &description);
 		key->sampler_type[stage] = description.cube_map ? _xgpu_sampler_cube :
@@ -4352,6 +4406,29 @@ static void bg_bind_textures(struct nv2a_pixel_shader_key *key, float texture_sc
 		bg_stage_textures[stage].handle = handle;
 		bg_stage_textures[stage].flags = bg_sampler_flags(stage, mipmapped, hires,
 			key->sampler_type[stage] == _xgpu_sampler_2d);
+		if (target)
+			bg_stage_cache[stage].frame = 0;
+		else
+		{
+			const D3DPalette *pal = device.palettes[stage];
+			bg_stage_cache[stage].frame = bg.frame + 1;
+			bg_stage_cache[stage].texture = texture;
+			bg_stage_cache[stage].data = texture->Data;
+			bg_stage_cache[stage].format = texture->Format;
+			bg_stage_cache[stage].size = texture->Size;
+			bg_stage_cache[stage].common = texture->Common;
+			bg_stage_cache[stage].palette = pal;
+			bg_stage_cache[stage].palette_data = pal ? pal->Data : 0;
+			bg_stage_cache[stage].mode = mode;
+			memcpy(bg_stage_cache[stage].tss, D3D__TextureState[stage], sizeof(bg_stage_cache[stage].tss));
+			bg_stage_cache[stage].handle = bg_stage_textures[stage].handle;
+			bg_stage_cache[stage].flags = bg_stage_textures[stage].flags;
+			bg_stage_cache[stage].sampler_type = key->sampler_type[stage];
+			memcpy(bg_stage_cache[stage].scale, texture_scale[stage], sizeof(bg_stage_cache[stage].scale));
+			bg_stage_cache[stage].coverage_alpha = key->coverage_alpha;
+			bg_stage_cache[stage].point_threshold = key->point_threshold;
+			bg_stage_cache[stage].text_fields = key->text_fields;
+		}
 	}
 }
 
@@ -4869,13 +4946,42 @@ static BOOL bg_vertex_entry_unused(const struct bg_vertex_entry *entry)
 }
 
 /* drops the ranges not drawn from for a while (bg_present) */
+static void bg_vertex_cache_flush_stale(void)
+{
+	unsigned long bucket;
+
+	if (!SDL_GetAtomicInt(&bg_vertices_stale))
+		return;
+	SDL_SetAtomicInt(&bg_vertices_stale, 0);
+	for (bucket = 0; bucket < BG_VERTEX_BUCKETS; bucket++)
+	{
+		struct bg_vertex_entry **link = &bg.vertex_buckets[bucket];
+
+		while (*link)
+		{
+			struct bg_vertex_entry *entry = *link;
+
+			if (entry->used_frame != bg.frame)
+			{
+				*link = entry->next;
+				bg_vertex_entry_free(entry);
+			}
+			else
+			{
+				link = &entry->next;
+			}
+		}
+	}
+}
+
 static void bg_vertex_cache_trim(void)
 {
 #ifdef HALO_XBOX_UWP
 	static unsigned long cursor;
 	unsigned long scanned, released = 0;
+	unsigned long budget = bg.vertex_kept > 4096 ? 256 : 128;
 
-	for (scanned = 0; scanned < BG_VERTEX_BUCKETS && released < 64; scanned++)
+	for (scanned = 0; scanned < BG_VERTEX_BUCKETS && released < budget; scanned++)
 	{
 		unsigned long bucket = (cursor + scanned) % BG_VERTEX_BUCKETS;
 		struct bg_vertex_entry **link = &bg.vertex_buckets[bucket];
@@ -4889,7 +4995,7 @@ static void bg_vertex_cache_trim(void)
 				BOOL kept = bg_vertex_entry_kept(entry);
 				*link = entry->next;
 				bg_vertex_entry_free(entry);
-				if (kept && ++released >= 64)
+				if (kept && ++released >= budget)
 					break;
 			}
 			else
@@ -6145,7 +6251,11 @@ static void bg_draw(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long first, 
 	}
 #endif
 	unsigned short inputs_used = bg_program_inputs_used(program);
+#ifdef HALO_XBOX_UWP
+	if (!immediate && BGFX_HANDLE_IS_VALID(handle) && vertex_count >= BG_VERTEX_MIN_CACHE_VERTICES)
+#else
 	if (!immediate && BGFX_HANDLE_IS_VALID(handle))
+#endif
 		cached = bg_vertex_cache_get(declaration, first, vertex_count, inputs_used, &cached_dynamic);
 #ifdef HALO_SHADER_PREP
 	/* (and it leaves half of the frame's uniform space and transient
@@ -9545,7 +9655,12 @@ static void bg_present(void)
 	}
 	/* the next frame's */
 	bg.vertex_now = stats_seconds();
+	bg_vertex_cache_flush_stale();
+#ifdef HALO_XBOX_UWP
+	if (bg.frame % 15 == 0)
+#else
 	if (bg.frame % 60 == 0)
+#endif
 		bg_vertex_cache_trim();
 	bg.frame++;
 	bg.uniform_bytes = 0;
@@ -10033,8 +10148,13 @@ static BOOL bg_start(bgfx_renderer_type_t type, int width, int height)
 	init.reset = (uint32_t)bg_reset_flags();
 	/* (only the renderer asked for: the shaders here are only its) */
 	init.fallback = false;
+#ifdef HALO_XBOX_UWP
+	init.limits.maxTransientVbSize = 96u << 20;
+	init.limits.maxTransientIbSize = 12u << 20;
+#else
 	init.limits.maxTransientVbSize = 64u << 20;
 	init.limits.maxTransientIbSize = 8u << 20;
+#endif
 	/* (HALO_BGFX_TRANSIENT_MB: a smaller transient vertex buffer, in MB, for
 	a test of the draws past it on a stock map, bg_draw) */
 	{
