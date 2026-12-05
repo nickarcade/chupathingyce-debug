@@ -6094,8 +6094,9 @@ static void bg_draw(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long first, 
 			if (draw_diag == 4)
 			{
 				struct bg_target *bb = bg_target_get(&device.back_buffer);
-				platform_log("uwp-diag: draw4 bb=%dx%d fmt=%d vp=(%lu,%lu,%lu,%lu %.2f..%.2f) scale=(%.3f,%.3f,%.3f) off=(%.3f,%.3f,%.3f)",
-					bb ? bb->pixel_width : -1, bb ? bb->pixel_height : -1, bb ? (int)bb->format : -1,
+				platform_log("uwp-diag: draw4 bb=%lux%lu wide=%d samples=%d vp=(%lu,%lu,%lu,%lu %.2f..%.2f) scale=(%.3f,%.3f,%.3f) off=(%.3f,%.3f,%.3f)",
+					bb ? bb->pixel_width : 0UL, bb ? bb->pixel_height : 0UL,
+					bb ? (int)bb->wide : -1, bb ? bb->samples : -1,
 					(unsigned long)device.viewport.X, (unsigned long)device.viewport.Y,
 					(unsigned long)device.viewport.Width, (unsigned long)device.viewport.Height,
 					device.viewport.MinZ, device.viewport.MaxZ,
