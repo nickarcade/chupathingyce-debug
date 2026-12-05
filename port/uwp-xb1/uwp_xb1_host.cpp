@@ -1,6 +1,8 @@
 #include "uwp_xb1_host.h"
 
 #include <windows.h>
+#include <fcntl.h>
+#include <io.h>
 #include <d3d11_1.h>
 #include <dxgi1_3.h>
 #include <wrl/client.h>
@@ -67,7 +69,24 @@ void open_log_file(const std::filesystem::path &root)
     std::filesystem::create_directories(root, ec);
     const auto log_path = root / L"chupathingyce_xb1.log";
     FILE *fp = nullptr;
-    if (_wfopen_s(&fp, log_path.c_str(), L"a") == 0 && fp) {
+    CREATEFILE2_EXTENDED_PARAMETERS ext = {};
+    ext.dwSize = sizeof(ext);
+    ext.dwFileAttributes = FILE_ATTRIBUTE_NORMAL;
+    HANDLE hlog = CreateFile2(log_path.c_str(), FILE_APPEND_DATA,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              OPEN_ALWAYS, &ext);
+    if (hlog != INVALID_HANDLE_VALUE) {
+        int fd = _open_osfhandle(reinterpret_cast<intptr_t>(hlog), _O_APPEND | _O_TEXT);
+        if (fd != -1) {
+            fp = _fdopen(fd, "a");
+            if (!fp) {
+                _close(fd);
+            }
+        } else {
+            CloseHandle(hlog);
+        }
+    }
+    if (fp) {
         setvbuf(fp, nullptr, _IONBF, 0);
         if (g_log_file) {
             fclose(g_log_file);
@@ -266,9 +285,22 @@ extern "C" int SDL_main(int, char **)
     std::error_code ec;
     std::filesystem::create_directories(logs_dir, ec);
     std::filesystem::path halo_log = logs_dir / L"halo.log";
-    FILE *redirected = nullptr;
-    if (_wfreopen_s(&redirected, halo_log.c_str(), L"w", stderr) == 0 && redirected) {
-        setvbuf(stderr, nullptr, _IONBF, 0);
+    CREATEFILE2_EXTENDED_PARAMETERS ext = {};
+    ext.dwSize = sizeof(ext);
+    ext.dwFileAttributes = FILE_ATTRIBUTE_NORMAL;
+    HANDLE hstderr = CreateFile2(halo_log.c_str(), GENERIC_WRITE,
+                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                 CREATE_ALWAYS, &ext);
+    if (hstderr != INVALID_HANDLE_VALUE) {
+        int fd = _open_osfhandle(reinterpret_cast<intptr_t>(hstderr), _O_WRONLY | _O_TEXT);
+        if (fd != -1) {
+            if (_dup2(fd, _fileno(stderr)) == 0) {
+                setvbuf(stderr, nullptr, _IONBF, 0);
+            }
+            _close(fd);
+        } else {
+            CloseHandle(hstderr);
+        }
     }
 
     SDL_SetHint(SDL_HINT_JOYSTICK_WGI, "1");

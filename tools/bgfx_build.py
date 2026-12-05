@@ -215,7 +215,7 @@ def bgfx_build(n: Writer, target: BgfxTarget) -> List[Path]:
     common = " ".join([
         # (line tables only: a crash's calls are named, and the executable,
         # which keeps its debug information, stays near its size)
-        *target.target_flags, "-O2", "-gline-tables-only", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-w",
+        *target.target_flags, *(["-O3", "-fomit-frame-pointer"] if target.platform == "windows_uwp" else ["-O2"]), "-gline-tables-only", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-w",
         *platform_flags,
         "-DBX_CONFIG_DEBUG=0", f"-I{bx / 'include'}", *([f"-I{bx / 'include/compat' / compat}"] if compat else []), f"-I{bx / '3rdparty'}",
         f"-I{bimg / 'include'}", f"-I{bimg / '3rdparty/astc-encoder/include'}",
@@ -238,7 +238,7 @@ def bgfx_build(n: Writer, target: BgfxTarget) -> List[Path]:
     glslang_sources.append(glslang / "glslang/OSDependent" / glslang_os / "ossource.cpp")
     # (bx's x86 code needs SSE 4.2, its minimum there: bx, bimg and bgfx only,
     # which run only with the bgfx renderer; the game keeps its baseline)
-    simd = {"macos": "-Xarch_x86_64 -msse4.2", "android": ""}.get(target.platform, "-msse4.2")
+    simd = {"macos": "-Xarch_x86_64 -msse4.2", "android": "", "windows_uwp": ""}.get(target.platform, "-msse4.2")
     units = {
         "bx": ([bx / "src/amalgamated.cpp"], f"-x c++ {simd}"),
         "bimg": ([bimg / "src/image.cpp",

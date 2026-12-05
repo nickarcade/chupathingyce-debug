@@ -3068,6 +3068,14 @@ after a draw of the renderer's own (bg_composite_copy). */
 
 static void bg_view_set(bgfx_frame_buffer_handle_t framebuffer, const unsigned short rect[4], BOOL new_view)
 {
+	if (bg.view_used && !new_view && framebuffer.idx == bg.view_framebuffer.idx &&
+		memcmp(rect, bg.view_rect, sizeof(bg.view_rect)) == 0)
+	{
+#ifndef HALO_CONSOLE_NO_GPU_TRACE
+		if (!draw_list.listing || draw_list.view == (long)bg.view)
+#endif
+			return;
+	}
 	if (bg.view_used && (new_view || framebuffer.idx != bg.view_framebuffer.idx ||
 		memcmp(rect, bg.view_rect, sizeof(bg.view_rect))))
 	{
@@ -4258,12 +4266,16 @@ static void bg_stage_cache_clear(void)
 	memset(bg_stage_cache, 0, sizeof(bg_stage_cache));
 }
 
-static void bg_apply_textures(void)
+static void bg_apply_textures(const struct nv2a_pixel_shader_key *key)
 {
 	int stage;
 
 	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
+	{
+		if (bg_d3d11 && key && key->sampler_type[stage] == _xgpu_sampler_none)
+			continue;
 		bgfx_set_texture((uint8_t)stage, bg.samplers[stage], bg_stage_textures[stage].handle, bg_stage_textures[stage].flags);
+	}
 }
 
 static void bg_bind_textures(struct nv2a_pixel_shader_key *key, float texture_scale[4][4])
@@ -4491,7 +4503,17 @@ void xgpu_bgfx_texture_delete(unsigned int name)
 static BOOL bg_uniforms_cached;
 static float bg_last_c[XGPU_VERTEX_CONSTANT_COUNT][4];
 static unsigned short bg_last_c_valid;
-static float bg_uniform_prev[BG_UNIFORM_MODEL_LIGHTS][32];
+static DWORD bg_last_ps_c0[8], bg_last_ps_c1[8];
+static DWORD bg_last_ps_final0, bg_last_ps_final1, bg_last_fog_color;
+static DWORD bg_last_fog_start, bg_last_fog_end, bg_last_fog_density;
+static DWORD bg_last_point_size, bg_last_alpha_ref;
+static DWORD bg_last_bump_mat[D3DTSS_MAXSTAGES][4];
+static DWORD bg_last_bump_lum[D3DTSS_MAXSTAGES][2];
+static DWORD bg_last_lod_bias[D3DTSS_MAXSTAGES];
+static DWORD bg_last_bias_slope, bg_last_bias_offset;
+static float bg_last_bias_scale;
+static float bg_last_depth_min, bg_last_depth_max, bg_last_screen_offset;
+static float bg_last_vp_scale[4], bg_last_vp_offset[4], bg_last_tex_scale[4][4];
 
 static void bg_uniforms_reset_cache(void)
 {
@@ -4502,79 +4524,198 @@ static void bg_uniforms_reset_cache(void)
 static void bg_uniforms_update(float texture_scale[4][4], unsigned short constants_used)
 {
 	struct draw_uniforms *converted = &bg_uniforms;
-	unsigned long index;
+	BOOL fresh = !bg_uniforms_cached;
 	unsigned short c_count;
 	int stage;
 
-	memcpy(converted->viewport_scale, device.viewport_scale, sizeof(converted->viewport_scale));
-	memcpy(converted->viewport_offset, device.viewport_offset, sizeof(converted->viewport_offset));
-	memcpy(converted->texture_scale, texture_scale, sizeof(converted->texture_scale));
-	converted->point_size = D3D__RenderState[D3DRS_POINTSIZE] ? dword_to_float(D3D__RenderState[D3DRS_POINTSIZE]) : 1.0f;
-	for (stage = 0; stage < 8; stage++)
-	{
-		color_to_vec4(D3D__RenderState[D3DRS_PSCONSTANT0_0 + stage], converted->ps_c0[stage]);
-		color_to_vec4(D3D__RenderState[D3DRS_PSCONSTANT1_0 + stage], converted->ps_c1[stage]);
-	}
-	color_to_vec4(D3D__RenderState[D3DRS_PSFINALCOMBINERCONSTANT0], converted->ps_final_c0);
-	color_to_vec4(D3D__RenderState[D3DRS_PSFINALCOMBINERCONSTANT1], converted->ps_final_c1);
-	color_to_vec4(D3D__RenderState[D3DRS_FOGCOLOR], converted->fog_color);
-	converted->fog_parameters[0] = dword_to_float(D3D__RenderState[D3DRS_FOGSTART]);
-	converted->fog_parameters[1] = dword_to_float(D3D__RenderState[D3DRS_FOGEND]);
-	converted->fog_parameters[2] = dword_to_float(D3D__RenderState[D3DRS_FOGDENSITY]);
-	converted->fog_parameters[3] = 0.0f;
-	converted->alpha_reference = (float)(D3D__RenderState[D3DRS_ALPHAREF] & 0xff);
-	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
-	{
-		DWORD *state = D3D__TextureState[stage];
-
-		converted->bump_matrix[stage][0] = dword_to_float(state[D3DTSS_BUMPENVMAT00]);
-		converted->bump_matrix[stage][1] = dword_to_float(state[D3DTSS_BUMPENVMAT01]);
-		converted->bump_matrix[stage][2] = dword_to_float(state[D3DTSS_BUMPENVMAT10]);
-		converted->bump_matrix[stage][3] = dword_to_float(state[D3DTSS_BUMPENVMAT11]);
-		converted->bump_luminance[stage][0] = dword_to_float(state[D3DTSS_BUMPENVLSCALE]);
-		converted->bump_luminance[stage][1] = dword_to_float(state[D3DTSS_BUMPENVLOFFSET]);
-		converted->bump_luminance[stage][2] = converted->bump_luminance[stage][3] = 0.0f;
-		converted->texture_lod_bias[stage] = dword_to_float(state[D3DTSS_MIPMAPLODBIAS]);
-	}
-	converted->screen_offset = (float)UI_OFFSET;
-	bg_depth_range[0] = device.viewport.MinZ;
-	bg_depth_range[1] = device.viewport.MaxZ - device.viewport.MinZ;
-	bg_depth_range[2] = bg_depth_range[3] = 0.0f;
-	/* (glPolygonOffset's units: the depth buffer's smallest step, 2^-24) */
-	/* (the slope's factor scaled by the target's pixels a unit, as the
-	OpenGL path's: apply_raster_state) */
-	bg_depth_bias[0] = dword_to_float(D3D__RenderState[D3DRS_POLYGONOFFSETZSLOPESCALE]) *
-		(bg.target_scale[0] > bg.target_scale[1] ? bg.target_scale[0] : bg.target_scale[1]);
-	bg_depth_bias[1] = dword_to_float(D3D__RenderState[D3DRS_POLYGONOFFSETZOFFSET]) / 16777216.0f;
-	bg_depth_bias[2] = bg_depth_bias[3] = 0.0f;
-	/* (the lighting's only for a draw that has it: bg_lighting_update) */
+	/* 0: vertex shader constants c[0..constants_used] */
 	c_count = (constants_used > 0 && constants_used <= XGPU_VERTEX_CONSTANT_COUNT) ?
 		constants_used : XGPU_VERTEX_CONSTANT_COUNT;
-	if (!bg_uniforms_cached || c_count > bg_last_c_valid ||
+	if (fresh || c_count > bg_last_c_valid ||
 		memcmp(bg_last_c, device.constants, (size_t)c_count * 16) != 0)
 	{
 		bgfx_set_uniform(bg.uniforms[0], device.constants[0], c_count);
 		memcpy(bg_last_c, device.constants, (size_t)c_count * 16);
 		bg_last_c_valid = c_count;
 	}
-	for (index = 1; index < BG_UNIFORM_MODEL_LIGHTS; index++)
+	/* 1: viewport_scale */
+	if (fresh || memcmp(bg_last_vp_scale, device.viewport_scale, sizeof(bg_last_vp_scale)) != 0)
 	{
-		size_t bytes = bg_uniform_sources[index].components == 1 ? sizeof(float) :
-			(size_t)bg_uniform_sources[index].count * 16;
-
-		if (!bg_uniforms_cached || memcmp(bg_uniform_prev[index], bg_uniform_sources[index].source, bytes) != 0)
+		memcpy(converted->viewport_scale, device.viewport_scale, sizeof(converted->viewport_scale));
+		memcpy(bg_last_vp_scale, device.viewport_scale, sizeof(bg_last_vp_scale));
+		bgfx_set_uniform(bg.uniforms[1], converted->viewport_scale, 1);
+	}
+	/* 2: viewport_offset */
+	if (fresh || memcmp(bg_last_vp_offset, device.viewport_offset, sizeof(bg_last_vp_offset)) != 0)
+	{
+		memcpy(converted->viewport_offset, device.viewport_offset, sizeof(converted->viewport_offset));
+		memcpy(bg_last_vp_offset, device.viewport_offset, sizeof(bg_last_vp_offset));
+		bgfx_set_uniform(bg.uniforms[2], converted->viewport_offset, 1);
+	}
+	/* 3: point_size_v4 */
+	if (fresh || bg_last_point_size != D3D__RenderState[D3DRS_POINTSIZE])
+	{
+		float value[4];
+		bg_last_point_size = D3D__RenderState[D3DRS_POINTSIZE];
+		converted->point_size = bg_last_point_size ? dword_to_float(bg_last_point_size) : 1.0f;
+		value[0] = converted->point_size; value[1] = value[2] = value[3] = 0.0f;
+		bgfx_set_uniform(bg.uniforms[3], value, 1);
+	}
+	/* 4: screen_offset_v4 */
+	if (fresh || bg_last_screen_offset != (float)UI_OFFSET)
+	{
+		float value[4];
+		bg_last_screen_offset = converted->screen_offset = (float)UI_OFFSET;
+		value[0] = converted->screen_offset; value[1] = value[2] = value[3] = 0.0f;
+		bgfx_set_uniform(bg.uniforms[4], value, 1);
+	}
+	/* 5: ps_c0[8] */
+	if (fresh || memcmp(bg_last_ps_c0, &D3D__RenderState[D3DRS_PSCONSTANT0_0], sizeof(bg_last_ps_c0)) != 0)
+	{
+		memcpy(bg_last_ps_c0, &D3D__RenderState[D3DRS_PSCONSTANT0_0], sizeof(bg_last_ps_c0));
+		for (stage = 0; stage < 8; stage++)
+			color_to_vec4(bg_last_ps_c0[stage], converted->ps_c0[stage]);
+		bgfx_set_uniform(bg.uniforms[5], converted->ps_c0, 8);
+	}
+	/* 6: ps_c1[8] */
+	if (fresh || memcmp(bg_last_ps_c1, &D3D__RenderState[D3DRS_PSCONSTANT1_0], sizeof(bg_last_ps_c1)) != 0)
+	{
+		memcpy(bg_last_ps_c1, &D3D__RenderState[D3DRS_PSCONSTANT1_0], sizeof(bg_last_ps_c1));
+		for (stage = 0; stage < 8; stage++)
+			color_to_vec4(bg_last_ps_c1[stage], converted->ps_c1[stage]);
+		bgfx_set_uniform(bg.uniforms[6], converted->ps_c1, 8);
+	}
+	/* 7: ps_final_c0 */
+	if (fresh || bg_last_ps_final0 != D3D__RenderState[D3DRS_PSFINALCOMBINERCONSTANT0])
+	{
+		bg_last_ps_final0 = D3D__RenderState[D3DRS_PSFINALCOMBINERCONSTANT0];
+		color_to_vec4(bg_last_ps_final0, converted->ps_final_c0);
+		bgfx_set_uniform(bg.uniforms[7], converted->ps_final_c0, 1);
+	}
+	/* 8: ps_final_c1 */
+	if (fresh || bg_last_ps_final1 != D3D__RenderState[D3DRS_PSFINALCOMBINERCONSTANT1])
+	{
+		bg_last_ps_final1 = D3D__RenderState[D3DRS_PSFINALCOMBINERCONSTANT1];
+		color_to_vec4(bg_last_ps_final1, converted->ps_final_c1);
+		bgfx_set_uniform(bg.uniforms[8], converted->ps_final_c1, 1);
+	}
+	/* 9: fog_color */
+	if (fresh || bg_last_fog_color != D3D__RenderState[D3DRS_FOGCOLOR])
+	{
+		bg_last_fog_color = D3D__RenderState[D3DRS_FOGCOLOR];
+		color_to_vec4(bg_last_fog_color, converted->fog_color);
+		bgfx_set_uniform(bg.uniforms[9], converted->fog_color, 1);
+	}
+	/* 10: fog_parameters */
+	if (fresh || bg_last_fog_start != D3D__RenderState[D3DRS_FOGSTART] ||
+		bg_last_fog_end != D3D__RenderState[D3DRS_FOGEND] ||
+		bg_last_fog_density != D3D__RenderState[D3DRS_FOGDENSITY])
+	{
+		bg_last_fog_start = D3D__RenderState[D3DRS_FOGSTART];
+		bg_last_fog_end = D3D__RenderState[D3DRS_FOGEND];
+		bg_last_fog_density = D3D__RenderState[D3DRS_FOGDENSITY];
+		converted->fog_parameters[0] = dword_to_float(bg_last_fog_start);
+		converted->fog_parameters[1] = dword_to_float(bg_last_fog_end);
+		converted->fog_parameters[2] = dword_to_float(bg_last_fog_density);
+		converted->fog_parameters[3] = 0.0f;
+		bgfx_set_uniform(bg.uniforms[10], converted->fog_parameters, 1);
+	}
+	/* 11: alpha_reference_v4 */
+	if (fresh || bg_last_alpha_ref != (D3D__RenderState[D3DRS_ALPHAREF] & 0xff))
+	{
+		float value[4];
+		bg_last_alpha_ref = D3D__RenderState[D3DRS_ALPHAREF] & 0xff;
+		converted->alpha_reference = (float)bg_last_alpha_ref;
+		value[0] = converted->alpha_reference; value[1] = value[2] = value[3] = 0.0f;
+		bgfx_set_uniform(bg.uniforms[11], value, 1);
+	}
+	/* 12: bump_matrix[4], 13: bump_luminance[4], 15: texture_lod_bias */
+	{
+		BOOL bump_dirty = fresh, lum_dirty = fresh, lod_dirty = fresh;
+		for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
 		{
-			memcpy(bg_uniform_prev[index], bg_uniform_sources[index].source, bytes);
-			if (bg_uniform_sources[index].components == 1)
+			const DWORD *state = D3D__TextureState[stage];
+			if (!bump_dirty && (bg_last_bump_mat[stage][0] != state[D3DTSS_BUMPENVMAT00] ||
+				bg_last_bump_mat[stage][1] != state[D3DTSS_BUMPENVMAT01] ||
+				bg_last_bump_mat[stage][2] != state[D3DTSS_BUMPENVMAT10] ||
+				bg_last_bump_mat[stage][3] != state[D3DTSS_BUMPENVMAT11]))
+				bump_dirty = TRUE;
+			if (!lum_dirty && (bg_last_bump_lum[stage][0] != state[D3DTSS_BUMPENVLSCALE] ||
+				bg_last_bump_lum[stage][1] != state[D3DTSS_BUMPENVLOFFSET]))
+				lum_dirty = TRUE;
+			if (!lod_dirty && bg_last_lod_bias[stage] != state[D3DTSS_MIPMAPLODBIAS])
+				lod_dirty = TRUE;
+		}
+		if (bump_dirty)
+		{
+			for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
 			{
-				float value[4] = { *bg_uniform_sources[index].source, 0.0f, 0.0f, 0.0f };
-
-				bgfx_set_uniform(bg.uniforms[index], value, 1);
+				const DWORD *state = D3D__TextureState[stage];
+				bg_last_bump_mat[stage][0] = state[D3DTSS_BUMPENVMAT00];
+				bg_last_bump_mat[stage][1] = state[D3DTSS_BUMPENVMAT01];
+				bg_last_bump_mat[stage][2] = state[D3DTSS_BUMPENVMAT10];
+				bg_last_bump_mat[stage][3] = state[D3DTSS_BUMPENVMAT11];
+				converted->bump_matrix[stage][0] = dword_to_float(bg_last_bump_mat[stage][0]);
+				converted->bump_matrix[stage][1] = dword_to_float(bg_last_bump_mat[stage][1]);
+				converted->bump_matrix[stage][2] = dword_to_float(bg_last_bump_mat[stage][2]);
+				converted->bump_matrix[stage][3] = dword_to_float(bg_last_bump_mat[stage][3]);
 			}
-			else
+			bgfx_set_uniform(bg.uniforms[12], converted->bump_matrix, 4);
+		}
+		if (lum_dirty)
+		{
+			for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
 			{
-				bgfx_set_uniform(bg.uniforms[index], bg_uniform_sources[index].source, bg_uniform_sources[index].count);
+				const DWORD *state = D3D__TextureState[stage];
+				bg_last_bump_lum[stage][0] = state[D3DTSS_BUMPENVLSCALE];
+				bg_last_bump_lum[stage][1] = state[D3DTSS_BUMPENVLOFFSET];
+				converted->bump_luminance[stage][0] = dword_to_float(bg_last_bump_lum[stage][0]);
+				converted->bump_luminance[stage][1] = dword_to_float(bg_last_bump_lum[stage][1]);
+				converted->bump_luminance[stage][2] = converted->bump_luminance[stage][3] = 0.0f;
 			}
+			bgfx_set_uniform(bg.uniforms[13], converted->bump_luminance, 4);
+		}
+		if (lod_dirty)
+		{
+			for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
+			{
+				bg_last_lod_bias[stage] = D3D__TextureState[stage][D3DTSS_MIPMAPLODBIAS];
+				converted->texture_lod_bias[stage] = dword_to_float(bg_last_lod_bias[stage]);
+			}
+			bgfx_set_uniform(bg.uniforms[15], converted->texture_lod_bias, 1);
+		}
+	}
+	/* 14: texture_scale[4] */
+	if (fresh || memcmp(bg_last_tex_scale, texture_scale, sizeof(bg_last_tex_scale)) != 0)
+	{
+		memcpy(converted->texture_scale, texture_scale, sizeof(converted->texture_scale));
+		memcpy(bg_last_tex_scale, texture_scale, sizeof(bg_last_tex_scale));
+		bgfx_set_uniform(bg.uniforms[14], converted->texture_scale, 4);
+	}
+	/* 16: depth_range */
+	if (fresh || bg_last_depth_min != device.viewport.MinZ || bg_last_depth_max != device.viewport.MaxZ)
+	{
+		bg_last_depth_min = device.viewport.MinZ;
+		bg_last_depth_max = device.viewport.MaxZ;
+		bg_depth_range[0] = bg_last_depth_min;
+		bg_depth_range[1] = bg_last_depth_max - bg_last_depth_min;
+		bg_depth_range[2] = bg_depth_range[3] = 0.0f;
+		bgfx_set_uniform(bg.uniforms[16], bg_depth_range, 1);
+	}
+	/* 17: depth_bias */
+	{
+		float scale = bg.target_scale[0] > bg.target_scale[1] ? bg.target_scale[0] : bg.target_scale[1];
+		if (fresh || bg_last_bias_slope != D3D__RenderState[D3DRS_POLYGONOFFSETZSLOPESCALE] ||
+			bg_last_bias_offset != D3D__RenderState[D3DRS_POLYGONOFFSETZOFFSET] ||
+			bg_last_bias_scale != scale)
+		{
+			bg_last_bias_slope = D3D__RenderState[D3DRS_POLYGONOFFSETZSLOPESCALE];
+			bg_last_bias_offset = D3D__RenderState[D3DRS_POLYGONOFFSETZOFFSET];
+			bg_last_bias_scale = scale;
+			bg_depth_bias[0] = dword_to_float(bg_last_bias_slope) * scale;
+			bg_depth_bias[1] = dword_to_float(bg_last_bias_offset) / 16777216.0f;
+			bg_depth_bias[2] = bg_depth_bias[3] = 0.0f;
+			bgfx_set_uniform(bg.uniforms[17], bg_depth_bias, 1);
 		}
 	}
 	bg_uniforms_cached = TRUE;
@@ -6389,7 +6530,7 @@ static void bg_draw(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long first, 
 	bgfx_set_stencil(stencil, back_stencil);
 	bg_view_set(bg.framebuffer, rect, FALSE);
 	/* (after the view is set: its blits touch it, which drops what is set) */
-	bg_apply_textures();
+	bg_apply_textures(&key);
 	if (plasma_mask)
 		bg_plasma_apply_textures();
 	if (key.opensauce_model || key.opensauce_lightmap)

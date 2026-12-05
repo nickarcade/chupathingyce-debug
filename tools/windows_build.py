@@ -424,6 +424,8 @@ WINDOWS64_UWP = replace(
     name="uwp64",
     abi_flags=[
         *WINDOWS64.abi_flags,
+        "-O3",
+        "-fomit-frame-pointer",
         "-fms-runtime-lib=dll",
         "-DWINAPI_FAMILY=WINAPI_FAMILY_APP",
         "-D_WIN32_WINNT=0x0A00",
@@ -432,6 +434,8 @@ WINDOWS64_UWP = replace(
     ],
     win32_flags=[
         *WINDOWS64.win32_flags,
+        "-O3",
+        "-fomit-frame-pointer",
         "-fms-runtime-lib=dll",
         "-DWINAPI_FAMILY=WINAPI_FAMILY_APP",
         "-DHALO_XBOX_UWP=1",
@@ -594,7 +598,7 @@ def generate_windows_target(n: Writer, sln: Any, target: WindowsTarget) -> None:
     # the ragdolls' Jolt Physics (linux_build.py, JOLT_DIR): the game's, not
     # the dedicated server's, unless configure.py --without-ragdolls
     use_jolt = not target.server and getattr(sln, "with_ragdolls", True)
-    target_march = "-march=btver2" if target.uwp else march_flag(sln)
+    target_march = "-march=btver2 -mtune=btver2" if target.uwp else march_flag(sln)
     abi = " ".join(target.abi_flags + [target_march] + (["-DHALO_RELEASE"] if getattr(sln, "port_release", False)
                                                            else ["-fstack-protector-strong"])
                    + game_browser_defines(sln) + (["-DHALO_JOLT"] if use_jolt else [])
@@ -644,6 +648,8 @@ def generate_windows_target(n: Writer, sln: Any, target: WindowsTarget) -> None:
             "/STACK:0x800000",
             "/DYNAMICBASE",
             "/NXCOMPAT",
+            "/OPT:REF",
+            "/OPT:ICF",
             "/DEBUG:NONE",
             f"/MAP:{_quote(build / 'chupathingyce_xb1.map')}",
             "/WINMD",
@@ -875,7 +881,7 @@ def generate_windows_target(n: Writer, sln: Any, target: WindowsTarget) -> None:
             audio_obj = obj_dir / "port/uwp-xb1/uwp_xb1_audio.obj"
             winrt_obj = obj_dir / "port/uwp-xb1/winrt_main.obj"
             uwp_cpp_flags = " ".join([
-                "/TP", "/std:c++20", "/O2", "/MD", "/EHsc", "/permissive-",
+                "/TP", "/std:c++20", "/O2", "/Oi", "/Ot", "/arch:AVX", "/MD", "/EHsc", "/permissive-",
                 "/DWINAPI_FAMILY=WINAPI_FAMILY_APP", "/D_WIN32_WINNT=0x0A00",
                 "/DNOMINMAX", "/D_CRT_SECURE_NO_WARNINGS",
                 "/DHALO_XBOX_UWP=1", "/DHALO_D3D11_FL10_1=1", "/DUWP_XB1_USE_SDL3=1",
@@ -899,7 +905,7 @@ def generate_windows_target(n: Writer, sln: Any, target: WindowsTarget) -> None:
                 inputs=uwp_dir / "winrt_main.cpp",
                 variables={
                     "clflags": " ".join([
-                        "/TP", "/ZW", "/O2", "/MD", "/EHsc",
+                        "/TP", "/ZW", "/O2", "/Oi", "/Ot", "/arch:AVX", "/MD", "/EHsc",
                         "/DWINAPI_FAMILY=WINAPI_FAMILY_APP", "/DNOMINMAX",
                         f"/I{_quote(sdl_include)}",
                     ])
