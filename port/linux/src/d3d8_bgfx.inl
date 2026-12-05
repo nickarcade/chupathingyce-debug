@@ -1162,6 +1162,7 @@ static char *bg_vulkan_glsl(const char *source, BOOL fragment, int flags, unsign
 	}
 	else if (flags & _bg_shader_depth_bias)
 	{
+		BOOL has_frag_color = bg_d3d11 && body.buffer && strstr(body.buffer, "fragment_color") != NULL;
 		/* (glPolygonOffset's: the slope's factor and a constant in the
 		depth buffer's units) */
 		xgpu_text_append(&block, "%svec4 depth_bias;\n", member);
@@ -1170,14 +1171,18 @@ static char *bg_vulkan_glsl(const char *source, BOOL fragment, int flags, unsign
 			"{\n"
 			"%s"
 			"\tbg_main();\n"
+			"%s"
 			"\tfloat slope = max(abs(dFdx(gl_FragCoord.z)), abs(dFdy(gl_FragCoord.z)));\n"
 			"\tgl_FragDepth = clamp(gl_FragCoord.z + depth_bias.x * slope + depth_bias.y, 0.0, 1.0);\n"
-			"}\n", bg_d3d11 ? "\tbg_kept = bg_read_varyings();\n" : "");
+			"}\n", bg_d3d11 ? "\tbg_kept = bg_read_varyings();\n" : "",
+			has_frag_color ? "\tfragment_color.r += clamp(bg_kept * 1e-30, -1e-20, 1e-20);\n" : "");
 	}
 	else
 	{
-		xgpu_text_append(&body, "void main()\n{\n%s\tbg_main();\n}\n",
-			bg_d3d11 && fragment ? "\tbg_kept = bg_read_varyings();\n" : "");
+		BOOL has_frag_color = bg_d3d11 && fragment && body.buffer && strstr(body.buffer, "fragment_color") != NULL;
+		xgpu_text_append(&body, "void main()\n{\n%s\tbg_main();\n%s}\n",
+			bg_d3d11 && fragment ? "\tbg_kept = bg_read_varyings();\n" : "",
+			has_frag_color ? "\tfragment_color.r += clamp(bg_kept * 1e-30, -1e-20, 1e-20);\n" : "");
 	}
 	size += 16;
 	/* (a block may not be empty) */
@@ -1401,33 +1406,7 @@ static char *bg_hlsl(const unsigned int *words, unsigned long word_count, BOOL f
 		}
 	}
 	if (spvc_compiler_compile(compiler, &source) == SPVC_SUCCESS && source)
-	{
-#ifdef HALO_XBOX_UWP
-		static int dumped_vs, dumped_ps;
-		if ((!fragment && !dumped_vs) || (fragment && !dumped_ps))
-		{
-			const char *tag = fragment ? "PS_4_1" : "VS_4_1";
-			const char *cur = source;
-			int line_no = 1;
-			if (fragment) dumped_ps = 1; else dumped_vs = 1;
-			platform_log("uwp-hlsl-dump begin %s", tag);
-			while (*cur)
-			{
-				const char *nl = strchr(cur, '\n');
-				size_t len = nl ? (size_t)(nl - cur) : strlen(cur);
-				char line_buf[512];
-				if (len >= sizeof(line_buf)) len = sizeof(line_buf) - 1;
-				memcpy(line_buf, cur, len);
-				line_buf[len] = '\0';
-				platform_log("uwp-hlsl %s:%03d: %s", tag, line_no++, line_buf);
-				if (!nl) break;
-				cur = nl + 1;
-			}
-			platform_log("uwp-hlsl-dump end %s", tag);
-		}
-#endif
 		copy = strdup(source);
-	}
 done:
 	/* (the context's error, copied: it goes with the context) */
 	if (!copy)
@@ -1459,10 +1438,13 @@ struct bg_blob
 typedef long (__stdcall *bg_d3d_compile)(const void *source, size_t size, const char *name, const void *defines,
 	void *include, const char *entry, const char *target, unsigned flags, unsigned effect_flags,
 	struct bg_blob **code, struct bg_blob **errors);
+typedef long (__stdcall *bg_d3d_disassemble)(const void *data, size_t size, unsigned flags,
+	const char *comments, struct bg_blob **disassembly);
 /* D3DCOMPILE_OPTIMIZATION_LEVEL3 */
 #define BG_D3DCOMPILE_FLAGS (1u << 15)
 
 static bg_d3d_compile bg_d3d_compiler;
+static bg_d3d_disassemble bg_d3d_disassembler;
 /* the compiler's file and version ("10.0.22621.1 native", or Wine's), part
 of the shader cache's key with BG_D3DCOMPILE_FLAGS */
 static char bg_d3d_compiler_identity[96] = "none";
@@ -1487,6 +1469,7 @@ static BOOL bg_dxbc_available(void)
 	{
 		extern void *win32_library_symbol(void *module, const char *name);
 		bg_d3d_compiler = (bg_d3d_compile)win32_library_symbol(library, "D3DCompile");
+		bg_d3d_disassembler = (bg_d3d_disassemble)win32_library_symbol(library, "D3DDisassemble");
 		win32_library_identity(library, bg_d3d_compiler_identity, sizeof(bg_d3d_compiler_identity));
 		platform_log("bgfx: d3dcompiler_47.dll %s", bg_d3d_compiler_identity);
 	}
@@ -1530,6 +1513,62 @@ static unsigned int *bg_dxbc(const char *hlsl, BOOL fragment, unsigned long *siz
 		errors->table->release(errors);
 	return words;
 }
+
+#ifdef HALO_XBOX_UWP
+static void uwp_diag_dump_disasm(const char *tag, const char *raw_glsl, BOOL fragment, int flags)
+{
+	char *vglsl = NULL, *hlsl = NULL, *err = NULL;
+	unsigned int *spirv = NULL, *dxbc = NULL;
+	unsigned long spv_words = 0, dxbc_size = 0;
+	struct bg_blob *disasm = NULL;
+
+	if (!raw_glsl || !bg_d3d_compiler || !bg_d3d_disassembler)
+	{
+		platform_log("uwp-disasm %s: unavailable (glsl=%d comp=%d dis=%d)", tag,
+			raw_glsl != NULL, bg_d3d_compiler != NULL, bg_d3d_disassembler != NULL);
+		return;
+	}
+	vglsl = bg_vulkan_glsl(raw_glsl, fragment, flags, NULL);
+	if (!vglsl) { platform_log("uwp-disasm %s: bg_vulkan_glsl failed", tag); return; }
+	spirv = bg_spirv(vglsl, fragment, &spv_words, &err);
+	if (!spirv) { platform_log("uwp-disasm %s: bg_spirv failed: %s", tag, err ? err : "?"); goto cleanup; }
+	hlsl = bg_hlsl(spirv, spv_words, fragment, &err);
+	if (!hlsl) { platform_log("uwp-disasm %s: bg_hlsl failed: %s", tag, err ? err : "?"); goto cleanup; }
+	dxbc = bg_dxbc(hlsl, fragment, &dxbc_size, &err);
+	if (!dxbc) { platform_log("uwp-disasm %s: bg_dxbc failed: %s", tag, err ? err : "?"); goto cleanup; }
+	if (bg_d3d_disassembler(dxbc, dxbc_size, 0, NULL, &disasm) >= 0 && disasm)
+	{
+		const char *cur = (const char *)disasm->table->buffer(disasm);
+		int line_no = 1;
+		platform_log("uwp-disasm begin %s (dxbc=%lu bytes)", tag, dxbc_size);
+		while (cur && *cur && line_no <= 90)
+		{
+			const char *nl = strchr(cur, '\n');
+			size_t len = nl ? (size_t)(nl - cur) : strlen(cur);
+			char buf[384];
+			while (len > 0 && (cur[len - 1] == '\r' || cur[len - 1] == '\n')) len--;
+			if (len >= sizeof(buf)) len = sizeof(buf) - 1;
+			memcpy(buf, cur, len);
+			buf[len] = '\0';
+			platform_log("uwp-disasm %s:%02d: %s", tag, line_no++, buf);
+			if (!nl) break;
+			cur = nl + 1;
+		}
+		platform_log("uwp-disasm end %s", tag);
+		disasm->table->release(disasm);
+	}
+	else
+	{
+		platform_log("uwp-disasm %s: D3DDisassemble failed", tag);
+	}
+cleanup:
+	free(dxbc);
+	free(hlsl);
+	free(spirv);
+	free(vglsl);
+	free(err);
+}
+#endif
 #endif
 
 /* bgfx's attributes' numbers in its shader container, in its attributes'
@@ -6120,6 +6159,10 @@ static void bg_draw(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long first, 
 			if (draw_diag == 4)
 			{
 				struct bg_target *bb = bg_target_get(&device.back_buffer);
+				unsigned char vbuf[BG_VERTEX_BYTES];
+				const float *vf = (const float *)vbuf;
+				char *vs_glsl = NULL, *ps_glsl = NULL;
+
 				platform_log("uwp-diag: draw4 bb=%lux%lu wide=%d samples=%d vp=(%lu,%lu,%lu,%lu %.2f..%.2f) scale=(%.3f,%.3f,%.3f) off=(%.3f,%.3f,%.3f)",
 					bb ? bb->pixel_width : 0UL, bb ? bb->pixel_height : 0UL,
 					bb ? (int)bb->wide : -1, bb ? bb->samples : -1,
@@ -6128,6 +6171,35 @@ static void bg_draw(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long first, 
 					device.viewport.MinZ, device.viewport.MaxZ,
 					bg_uniforms.viewport_scale[0], bg_uniforms.viewport_scale[1], bg_uniforms.viewport_scale[2],
 					bg_uniforms.viewport_offset[0], bg_uniforms.viewport_offset[1], bg_uniforms.viewport_offset[2]);
+				memset(vbuf, 0, sizeof(vbuf));
+				if (immediate)
+					memcpy(vbuf, device.immediate_vertices, BG_VERTEX_BYTES);
+				else
+					bg_vertices_convert(vbuf, declaration, first, 1);
+				platform_log("uwp-diag: draw4 prog=%lu imm=%d cached=%u cdyn=%u elems=%lu s0=0x%lx/%lu cull=%lu cwe=0x%lx atest=%lu",
+					(unsigned long)program->id, (int)immediate, (unsigned)cached.idx, (unsigned)cached_dynamic.idx,
+					(unsigned long)declaration->element_count, (unsigned long)device.streams[0].data,
+					(unsigned long)device.streams[0].stride, (unsigned long)D3D__RenderState[D3DRS_CULLMODE],
+					(unsigned long)D3D__RenderState[D3DRS_COLORWRITEENABLE], (unsigned long)D3D__RenderState[D3DRS_ALPHATESTENABLE]);
+				platform_log("uwp-diag: draw4 v0=(%.3f,%.3f,%.3f,%.3f) v1=(%.3f,%.3f,%.3f,%.3f) v4=(%.3f,%.3f,%.3f,%.3f)",
+					vf[0], vf[1], vf[2], vf[3], vf[4], vf[5], vf[6], vf[7], vf[16], vf[17], vf[18], vf[19]);
+				platform_log("uwp-diag: draw4 c0=(%.3f,%.3f,%.3f,%.3f) c1=(%.3f,%.3f,%.3f,%.3f) vp_c38=(%.2f,%.2f,%.2f) vp_c37=(%.2f,%.2f,%.2f)",
+					device.constants[0][0], device.constants[0][1], device.constants[0][2], device.constants[0][3],
+					device.constants[1][0], device.constants[1][1], device.constants[1][2], device.constants[1][3],
+					device.constants[XGPU_VERTEX_CONSTANT_BIAS - 38][0], device.constants[XGPU_VERTEX_CONSTANT_BIAS - 38][1], device.constants[XGPU_VERTEX_CONSTANT_BIAS - 38][2],
+					device.constants[XGPU_VERTEX_CONSTANT_BIAS - 37][0], device.constants[XGPU_VERTEX_CONSTANT_BIAS - 37][1], device.constants[XGPU_VERTEX_CONSTANT_BIAS - 37][2]);
+				platform_log("uwp-diag: draw4 tex=(%u,%u,%u,%u) stype=(%d,%d,%d,%d)",
+					(unsigned)bg_stage_textures[0].handle.idx, (unsigned)bg_stage_textures[1].handle.idx,
+					(unsigned)bg_stage_textures[2].handle.idx, (unsigned)bg_stage_textures[3].handle.idx,
+					(int)key.sampler_type[0], (int)key.sampler_type[1], (int)key.sampler_type[2], (int)key.sampler_type[3]);
+				vs_glsl = nv2a_vertex_shader_to_glsl(program->instructions, program->instruction_count, 0, NULL, plasma_mask != 0);
+				uwp_diag_dump_disasm("DRAW4_VS", vs_glsl, FALSE, 0);
+				free(vs_glsl);
+				nv2a_pixel_shader_lod_bias = TRUE;
+				ps_glsl = nv2a_pixel_shader_to_glsl(&key);
+				nv2a_pixel_shader_lod_bias = FALSE;
+				uwp_diag_dump_disasm("DRAW4_PS", ps_glsl, TRUE, flags);
+				free(ps_glsl);
 			}
 			draw_diag++;
 		}
@@ -9837,9 +9909,6 @@ static BOOL bg_start(bgfx_renderer_type_t type, int width, int height)
 	init.reset = (uint32_t)bg_reset_flags();
 	/* (only the renderer asked for: the shaders here are only its) */
 	init.fallback = false;
-#ifdef HALO_XBOX_UWP
-	init.debug = true;
-#endif
 	init.limits.maxTransientVbSize = 64u << 20;
 	init.limits.maxTransientIbSize = 8u << 20;
 	/* (HALO_BGFX_TRANSIENT_MB: a smaller transient vertex buffer, in MB, for
