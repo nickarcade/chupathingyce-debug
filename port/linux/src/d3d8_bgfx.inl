@@ -9140,6 +9140,18 @@ static void bg_present(void)
 #endif
 
 		frame_number = bgfx_frame(BGFX_FRAME_NONE);
+#ifdef HALO_XBOX_UWP
+		{
+			static int uwp_present_diag;
+			if (uwp_present_diag < 5)
+			{
+				platform_log("uwp-diag: bg_present #%d window=%d hidden=%d rect=%dx%d frame=%u warm_wait=%d",
+					uwp_present_diag, (int)window, (int)bg_window_hidden(),
+					letterbox[2], letterbox[3], (unsigned int)frame_number, (int)bg_jobs.warm_waiting_count);
+				uwp_present_diag++;
+			}
+		}
+#endif
 		bg_frame_out();
 		if (draw_hash_enabled())
 			bg_rd_hash_present();

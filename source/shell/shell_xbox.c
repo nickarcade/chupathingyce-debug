@@ -149,11 +149,23 @@ int main(
 	{
 		if (shell_initialize())
 		{
+#ifdef HALO_XBOX_UWP
+			{
+				extern void platform_log(const char *format, ...);
+				platform_log("uwp-diag: shell_initialize ok, entering main_loop");
+			}
+#endif
 #ifdef HALO_XBOX_CONSOLE
 			xbox_boot_log("started: %lu KB free at the main loop", xbox_memory_free() >> 10);
 			xbox_memory_log_point("the main loop");
 #endif
 			main_loop();
+#ifdef HALO_XBOX_UWP
+			{
+				extern void platform_log(const char *format, ...);
+				platform_log("uwp-diag: main_loop returned");
+			}
+#endif
 			shell_dispose();
 #ifdef HALO_CONSOLE_LOG_BUFFER
 			error_log_flush();

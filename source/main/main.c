@@ -4382,6 +4382,19 @@ void main_loop_of_death(
 {
 	while (TRUE)
 	{
+#ifdef HALO_XBOX_UWP
+		{
+			static int uwp_diag_tick;
+			if (uwp_diag_tick < 5)
+			{
+				extern void platform_log(const char *format, ...);
+				platform_log("uwp-diag: loop=%d paused=%d want_menu=%d in_prog=%d",
+					uwp_diag_tick, (int)shell_application_is_paused(),
+					(int)main_globals.want_to_be_at_main_menu, (int)game_in_progress());
+				uwp_diag_tick++;
+			}
+		}
+#endif
 		input_frame_begin();
 		input_update();
 		shell_idle();
@@ -4558,6 +4571,19 @@ void main_loop(
 
 	while (TRUE)
 	{
+#ifdef HALO_XBOX_UWP
+		{
+			static int uwp_diag_tick;
+			if (uwp_diag_tick < 5)
+			{
+				extern void platform_log(const char *format, ...);
+				platform_log("uwp-diag: loop=%d paused=%d want_menu=%d in_prog=%d",
+					uwp_diag_tick, (int)shell_application_is_paused(),
+					(int)main_globals.want_to_be_at_main_menu, (int)game_in_progress());
+				uwp_diag_tick++;
+			}
+		}
+#endif
 #ifdef HALO_CONSOLE_BRINGUP_LOG
 		/* port: the loop's pulse in the port's log (the console developer
 		tools) */
