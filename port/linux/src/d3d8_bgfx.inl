@@ -6081,6 +6081,19 @@ static void bg_draw(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long first, 
 	{
 		bgfx_submit(bg.view, handle, 0, BGFX_DISCARD_ALL);
 	}
+#ifdef HALO_XBOX_UWP
+	if (bg.frame == 30)
+	{
+		static int draw_diag;
+		if (draw_diag < 15)
+		{
+			platform_log("uwp-diag: draw #%d fb=%u rect=%ux%u state=0x%llx vtx=%lu depth=%d",
+				draw_diag, (unsigned)bg.framebuffer.idx, (unsigned)rect[2], (unsigned)rect[3],
+				(unsigned long long)state, (unsigned long)vertex_count, (int)has_depth);
+			draw_diag++;
+		}
+	}
+#endif
 #ifdef HALO_SHADER_PREP
 	/* (the pipeline it is drawn with, into the map's list: made at its
 	loading screen next time) */
@@ -6231,6 +6244,19 @@ static void bg_clear(DWORD count, const D3DRECT *rectangles, DWORD flags, D3DCOL
 			continue;
 		bg_view_set(bg.framebuffer, rect, TRUE);
 		bgfx_set_view_clear(bg.view, clear, (uint32_t)((color << 8) | (color >> 24)), z, (uint8_t)stencil);
+#ifdef HALO_XBOX_UWP
+		if (bg.frame == 30)
+		{
+			static int clear_diag;
+			if (clear_diag < 10)
+			{
+				platform_log("uwp-diag: clear #%d fb=%u rect=%ux%u clear=0x%x z=%.3f",
+					clear_diag, (unsigned)bg.framebuffer.idx, (unsigned)rect[2], (unsigned)rect[3],
+					(unsigned)clear, z);
+				clear_diag++;
+			}
+		}
+#endif
 		bgfx_touch(bg.view);
 		if (channels && channels != D3DCLEAR_TARGET)
 			bg_clear_channels(channels, color);

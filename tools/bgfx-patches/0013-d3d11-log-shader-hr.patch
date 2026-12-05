@@ -2,7 +2,24 @@ diff --git a/src/renderer_d3d11.cpp b/src/renderer_d3d11.cpp
 index c196d53..e4a1b2c 100644
 --- a/src/renderer_d3d11.cpp
 +++ b/src/renderer_d3d11.cpp
-@@ -4810,20 +4810,23 @@
+@@ -2962,12 +2962,14 @@
+ 				}
+ 
+ 				num = uint32_t(elem-vertexElements);
+-				DX_CHECK(m_device->CreateInputLayout(vertexElements
++				HRESULT hr = m_device->CreateInputLayout(vertexElements
+ 					, num
+ 					, _program.m_vsh->m_code->data
+ 					, _program.m_vsh->m_code->size
+ 					, &inputLayout
+-					) );
++					);
++				DX_CHECK(hr);
++				BGFX_FATAL(SUCCEEDED(hr), bgfx::Fatal::DebugCheck, "CreateInputLayout failed (hr=0x%08x, num=%u, vsSize=%u).", (uint32_t)hr, num, _program.m_vsh->m_code->size);
+ 				m_inputLayoutCache.add(layoutHash, inputLayout);
+ 			}
+ 
+@@ -4810,20 +4812,23 @@
  
  		if (isShaderType(magic, 'F') )
  		{
