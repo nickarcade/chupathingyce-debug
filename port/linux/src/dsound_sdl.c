@@ -2513,6 +2513,10 @@ static void audio_start(void)
 	xbox_resampler_initialize();
 	reverb_initialize();
 
+#ifdef HALO_XBOX_UWP
+	/* SDL3 WinRT audio_stream_open() deadlocks on Xbox One UWP; use silent clock for bring-up */
+	platform_log("sound: skipping SDL audio stream on HALO_XBOX_UWP (silent clock)");
+#else
 	if (config_boolean("audio.enabled") && platform_sdl_initialize())
 	{
 		output_channels = choose_output_channels(audio_device_named(config_string("audio.device")));
@@ -2543,6 +2547,7 @@ static void audio_start(void)
 		platform_log("cannot open an audio device (%s); sound is silent", SDL_GetError());
 		output_channels = 2;
 	}
+#endif
 	audio_silent_clock_start();
 }
 
