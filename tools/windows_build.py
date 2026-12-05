@@ -594,7 +594,8 @@ def generate_windows_target(n: Writer, sln: Any, target: WindowsTarget) -> None:
     # the ragdolls' Jolt Physics (linux_build.py, JOLT_DIR): the game's, not
     # the dedicated server's, unless configure.py --without-ragdolls
     use_jolt = not target.server and getattr(sln, "with_ragdolls", True)
-    abi = " ".join(target.abi_flags + [march_flag(sln)] + (["-DHALO_RELEASE"] if getattr(sln, "port_release", False)
+    target_march = "-march=btver2" if target.uwp else march_flag(sln)
+    abi = " ".join(target.abi_flags + [target_march] + (["-DHALO_RELEASE"] if getattr(sln, "port_release", False)
                                                            else ["-fstack-protector-strong"])
                    + game_browser_defines(sln) + (["-DHALO_JOLT"] if use_jolt else [])
                    # configure.py --window-rebase: the 32-bit build's memory
@@ -620,7 +621,7 @@ def generate_windows_target(n: Writer, sln: Any, target: WindowsTarget) -> None:
     use_bgfx = target.bgfx and not target.server and bgfx_available(sln)
     bgfx_libraries = bgfx_build(n, BgfxTarget(
         name=prefix, platform="windows_uwp" if target.uwp else "windows", cc=f"{compile_launcher(sln)}{cc}",
-        target_flags=[f"--target={target.triple}", "-gcodeview", march_flag(sln)],
+        target_flags=[f"--target={target.triple}", "-gcodeview", target_march],
         build_dir=build / "bgfx", archive_command="llvm-ar rcs $out $in",
     )) if use_bgfx else []
     bgfx_cflags = " ".join(bgfx_include_flags()) if use_bgfx else ""
@@ -859,7 +860,7 @@ def generate_windows_target(n: Writer, sln: Any, target: WindowsTarget) -> None:
         # the ragdolls' Jolt Physics and its C face, C++ with the C runtime's
         # own C++ library (no exceptions, as bgfx's)
         if use_jolt:
-            jolt_flags = " ".join([f"--target={target.triple}", march_flag(sln), "-gcodeview", "-D_HAS_EXCEPTIONS=0",
+            jolt_flags = " ".join([f"--target={target.triple}", target_march, "-gcodeview", "-D_HAS_EXCEPTIONS=0",
                                    *(["-fms-runtime-lib=dll", "-DWINAPI_FAMILY=WINAPI_FAMILY_APP"] if target.uwp else []),
                                    "-D_CRT_SECURE_NO_WARNINGS", *(flag for flag in JOLT_CXX_FLAGS
                                                                   if not flag.startswith("-D_GLIBCXX")),

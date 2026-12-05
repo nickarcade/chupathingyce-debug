@@ -23,7 +23,6 @@ static volatile LONG page_generation[WATCH_PAGE_COUNT];
 static volatile LONG current_generation = 1;
 static PVOID watch_written[WATCH_PAGE_COUNT];
 static SRWLOCK watch_lock = SRWLOCK_INIT;
-static ULONGLONG watch_last_poll;
 static BOOL watch_active;
 
 static BOOL in_window(unsigned long address)
@@ -38,58 +37,54 @@ static unsigned long page_index(unsigned long address)
 
 static void watch_refresh(void)
 {
-	ULONGLONG now;
 	ULONG_PTR count = WATCH_PAGE_COUNT;
 	DWORD granularity = 0;
 	ULONG_PTR i;
 
 	if (!watch_active)
 		return;
-	now = GetTickCount64();
-	if (now == watch_last_poll || !TryAcquireSRWLockExclusive(&watch_lock))
-		return;
-	if (now != watch_last_poll)
+	AcquireSRWLockExclusive(&watch_lock);
 	{
 		void *base = xbox_pointer(PLATFORM_CONTIGUOUS_BASE);
 		if (GetWriteWatch(WRITE_WATCH_FLAG_RESET, base, PLATFORM_CONTIGUOUS_SIZE,
-			watch_written, &count, &granularity) == 0)
+			watch_written, &count, &granularity) == 0 && count > 0)
 		{
+			LONG gen = InterlockedIncrement(&current_generation);
 			for (i = 0; i < count; i++)
 			{
 				unsigned long addr = watch_address(watch_written[i]);
 				if (in_window(addr))
-					page_generation[page_index(addr)] = InterlockedIncrement(&current_generation);
+					page_generation[page_index(addr)] = gen;
 			}
 		}
-		watch_last_poll = now;
 	}
 	ReleaseSRWLockExclusive(&watch_lock);
+}
+
+void memory_watch_begin_frame(void)
+{
+	watch_refresh();
 }
 
 void memory_watch_initialize(void)
 {
 	watch_active = TRUE;
-	watch_last_poll = 0;
 	watch_refresh();
 }
 
 void memory_watch_protect(unsigned long address, unsigned long size)
 {
 	(void)address; (void)size;
-	watch_refresh();
 }
 
 unsigned long memory_watch_serial(void)
 {
-	watch_refresh();
 	return (unsigned long)current_generation;
 }
 
 unsigned long memory_watch_generation(unsigned long address, unsigned long size)
 {
 	unsigned long first, last, page, newest = 0;
-
-	watch_refresh();
 	if (!size || !in_window(address))
 		return 0;
 	first = page_index(address);
@@ -118,7 +113,6 @@ void memory_watch_forget(void *address, unsigned long size)
 
 	if (!size || !in_window(start))
 		return;
-	watch_refresh();
 	first = page_index(start);
 	if (size > PLATFORM_CONTIGUOUS_SIZE - (start - PLATFORM_CONTIGUOUS_BASE))
 		size = PLATFORM_CONTIGUOUS_SIZE - (start - PLATFORM_CONTIGUOUS_BASE);
