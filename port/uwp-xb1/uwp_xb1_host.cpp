@@ -278,6 +278,7 @@ extern "C" int SDL_main(int, char **)
     _putenv_s("HALO_SAVE_ROOT", save_root);
     _putenv_s("HALO_LOG_ROOT", wide_to_utf8(logs_dir.wstring()).c_str());
     _putenv_s("HALO_RENDERER", "d3d11");
+    _putenv_s("HALO_BGFX_RENDER_THREAD", "1");
     _putenv_s("HALO_DISPLAY_MODE", "fullscreen");
     _putenv_s("HALO_ANTI_ALIASING", "off");
     _putenv_s("HALO_UPDATE_AUTO", "false");

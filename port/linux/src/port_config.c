@@ -3029,7 +3029,7 @@ static void config_path(char *path, size_t size)
 #if !defined(HALO_ANDROID) && !defined(HALO_XBOX_CONSOLE)
 	char folder[1024];
 #endif
-#if defined(__APPLE__) && !defined(HALO_XBOX_CONSOLE)
+#if (defined(__APPLE__) || defined(HALO_XBOX_UWP)) && !defined(HALO_XBOX_CONSOLE)
 	const char *save_root = getenv("HALO_SAVE_ROOT");
 
 	/* (a copy given a save root of its own, a test's, keeps its settings

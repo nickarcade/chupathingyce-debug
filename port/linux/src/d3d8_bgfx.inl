@@ -3727,12 +3727,13 @@ BC7_UNORM, 98), which the four-character code DX10 says is there. The levels
 follow the header, zero, as many bytes as bimg reads for them (it asserts
 past the end of a header alone); the pixels are set after */
 static bgfx_texture_handle_t bg_texture_levels_create(const struct xgpu_texture_description *description, int dxt,
-	unsigned long levels)
+	unsigned long levels, const unsigned char *base, const D3DCOLOR *palette, BOOL unpacked)
 {
 	BOOL volume = description->depth > 1;
-	unsigned long header_size = dxt == 7 ? 148 : 128, data = 0, level;
+	unsigned long header_size = dxt == 7 ? 148 : 128, data = 0, level, face;
 	const bgfx_memory_t *memory;
 	uint32_t *header;
+	unsigned char *dst;
 
 	for (level = 0; level < levels; level++)
 	{
@@ -3783,6 +3784,38 @@ static bgfx_texture_handle_t bg_texture_levels_create(const struct xgpu_texture_
 	/* (a texture, with levels; a whole cube map, or a volume) */
 	header[27] = 0x1000 | 0x400000 | 0x8;
 	header[28] = description->cube_map ? 0x200 | 0xfc00 : volume ? 0x200000 : 0;
+	/* Populate the DDS payload directly: Direct3D 11 marks bgfx_create_texture(DDS)
+	resources D3D11_USAGE_IMMUTABLE and silently ignores later UpdateSubresource calls. */
+	dst = (unsigned char *)memory->data + header_size;
+	for (face = 0; face < (description->cube_map ? 6UL : 1UL); face++)
+	for (level = 0; level < levels; level++)
+	{
+		unsigned long width = bg_level_dimension(description->width, level);
+		unsigned long height = bg_level_dimension(description->height, level);
+		unsigned long depth = volume ? bg_level_dimension(description->depth, level) : 1;
+		unsigned long dst_bytes = dxt ? ((width + 3) / 4) * ((height + 3) / 4) * depth * (dxt == 1 ? 8 : 16) :
+			width * height * depth * 4;
+		const unsigned char *source = base + face * xgpu_texture_face_size(description) +
+			xgpu_texture_level_offset(description, level);
+
+		if (description->pc_layout && description->cube_map)
+			source = base + xgpu_texture_level_offset(description, level) * 6 +
+				(face == 1 ? 2 : face == 2 ? 1 : face) * xgpu_texture_level_bytes(description, level);
+
+		if (dxt)
+		{
+			unsigned long src_bytes = xgpu_texture_level_bytes(description, level);
+			memcpy(dst, source, src_bytes < dst_bytes ? src_bytes : dst_bytes);
+		}
+		else
+		{
+			if (!bg_texture_decode(description, level, source, palette, (unsigned long *)dst))
+				memset(dst, 0, dst_bytes);
+			if (unpacked)
+				bg_texture_channels(description, (unsigned int *)dst, width * height * depth);
+		}
+		dst += dst_bytes;
+	}
 	return bgfx_create_texture(memory, BGFX_TEXTURE_NONE | (description->cube_map || volume ? 0 : BGFX_SAMPLER_NONE), 0,
 		NULL);
 }
@@ -3818,8 +3851,9 @@ static void bg_texture_upload(struct bg_texture *entry, const unsigned char *bas
 		entry->failed = TRUE;
 		return;
 	}
-	/* (a texture made the other way for the pixels here before: made again) */
-	if (entry->created && entry->unpacked != unpacked)
+	/* (a texture made the other way for the pixels here before, or an immutable
+	mipmapped DDS texture whose guest pixels changed: made again) */
+	if (entry->created && (entry->unpacked != unpacked || levels > 1 || entry->mipmapped))
 	{
 		bgfx_destroy_texture(entry->texture);
 		entry->created = FALSE;
@@ -3832,7 +3866,7 @@ static void bg_texture_upload(struct bg_texture *entry, const unsigned char *bas
 			dxt == 5 ? BGFX_TEXTURE_FORMAT_BC3 : dxt == 7 ? BGFX_TEXTURE_FORMAT_BC7 : BGFX_TEXTURE_FORMAT_BGRA8;
 
 		if (levels > 1)
-			entry->texture = bg_texture_levels_create(description, dxt, levels);
+			entry->texture = bg_texture_levels_create(description, dxt, levels, base, palette, unpacked);
 		else if (volume)
 			entry->texture = bgfx_create_texture_3d((uint16_t)description->width, (uint16_t)description->height,
 				(uint16_t)description->depth, FALSE, format, BGFX_TEXTURE_NONE, NULL, 0);
@@ -3857,6 +3891,8 @@ static void bg_texture_upload(struct bg_texture *entry, const unsigned char *bas
 		entry->unpacked = unpacked;
 		entry->mipmapped = levels > 1;
 	}
+	if (levels > 1)
+		return;
 	for (face = 0; face < (description->cube_map ? 6UL : 1UL); face++)
 	for (level = 0; level < levels; level++)
 	{
@@ -6192,14 +6228,8 @@ static void bg_draw(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long first, 
 					(unsigned)bg_stage_textures[0].handle.idx, (unsigned)bg_stage_textures[1].handle.idx,
 					(unsigned)bg_stage_textures[2].handle.idx, (unsigned)bg_stage_textures[3].handle.idx,
 					(int)key.sampler_type[0], (int)key.sampler_type[1], (int)key.sampler_type[2], (int)key.sampler_type[3]);
-				vs_glsl = nv2a_vertex_shader_to_glsl(program->instructions, program->instruction_count, 0, NULL, plasma_mask != 0);
-				uwp_diag_dump_disasm("DRAW4_VS", vs_glsl, FALSE, 0);
-				free(vs_glsl);
-				nv2a_pixel_shader_lod_bias = TRUE;
-				ps_glsl = nv2a_pixel_shader_to_glsl(&key);
-				nv2a_pixel_shader_lod_bias = FALSE;
-				uwp_diag_dump_disasm("DRAW4_PS", ps_glsl, TRUE, flags);
-				free(ps_glsl);
+				(void)vs_glsl;
+				(void)ps_glsl;
 			}
 			draw_diag++;
 		}
