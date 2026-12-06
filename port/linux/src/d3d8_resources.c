@@ -114,6 +114,7 @@ void WINAPI D3DResource_Register(D3DResource *resource, void *base)
 static void vertex_buffer_rename_forget(const D3DVertexBuffer *buffer);
 #endif
 static void dynamic_vertex_buffer_forget(const D3DVertexBuffer *buffer);
+static void dynamic_index_buffer_forget(const D3DIndexBuffer *buffer);
 
 ULONG WINAPI D3DResource_Release(D3DResource *resource)
 {
@@ -134,6 +135,8 @@ ULONG WINAPI D3DResource_Release(D3DResource *resource)
 #endif
 		if ((fields[0] & D3DCOMMON_TYPE_MASK) == D3DCOMMON_TYPE_VERTEXBUFFER)
 			dynamic_vertex_buffer_forget((const D3DVertexBuffer *)resource);
+		if ((fields[0] & D3DCOMMON_TYPE_MASK) == D3DCOMMON_TYPE_INDEXBUFFER)
+			dynamic_index_buffer_forget((const D3DIndexBuffer *)resource);
 		if ((fields[0] & D3DCOMMON_TYPE_MASK) == D3DCOMMON_TYPE_INDEXBUFFER)
 #ifdef HALO_64BIT
 			platform_contiguous_free(xbox_pointer(fields[1]));
@@ -647,6 +650,103 @@ static void uwp_tracked_vb_forget(const D3DVertexBuffer *buffer)
 }
 #endif
 
+#define DYNAMIC_INDEX_BUFFERS 64
+static struct
+{
+	const D3DIndexBuffer *buffer;
+	unsigned long data, length;
+} dynamic_index_buffers[DYNAMIC_INDEX_BUFFERS];
+
+BOOL d3d8_dynamic_index_data(unsigned long address)
+{
+	int index;
+
+	for (index = 0; index < DYNAMIC_INDEX_BUFFERS; index++)
+	{
+		if (dynamic_index_buffers[index].buffer && address >= dynamic_index_buffers[index].data &&
+			address - dynamic_index_buffers[index].data < dynamic_index_buffers[index].length)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+static void dynamic_index_buffer_note(const D3DIndexBuffer *buffer, unsigned long length)
+{
+	int index;
+
+	for (index = 0; index < DYNAMIC_INDEX_BUFFERS; index++)
+	{
+		if (!dynamic_index_buffers[index].buffer)
+		{
+			dynamic_index_buffers[index].buffer = buffer;
+			dynamic_index_buffers[index].data = buffer->Data;
+			dynamic_index_buffers[index].length = length;
+			return;
+		}
+	}
+}
+
+#ifdef HALO_XBOX_UWP
+#define UWP_TRACKED_INDEX_BUFFERS 256
+static struct
+{
+	const D3DIndexBuffer *buffer;
+	unsigned long length;
+} uwp_tracked_ibs[UWP_TRACKED_INDEX_BUFFERS];
+
+static void uwp_tracked_ib_note(const D3DIndexBuffer *buffer, unsigned long length)
+{
+	int index;
+
+	for (index = 0; index < UWP_TRACKED_INDEX_BUFFERS; index++)
+	{
+		if (!uwp_tracked_ibs[index].buffer)
+		{
+			uwp_tracked_ibs[index].buffer = buffer;
+			uwp_tracked_ibs[index].length = length;
+			return;
+		}
+	}
+}
+
+static unsigned long uwp_tracked_ib_length(const D3DIndexBuffer *buffer)
+{
+	int index;
+
+	for (index = 0; index < UWP_TRACKED_INDEX_BUFFERS; index++)
+	{
+		if (uwp_tracked_ibs[index].buffer == buffer)
+			return uwp_tracked_ibs[index].length;
+	}
+	return 0;
+}
+
+static void uwp_tracked_ib_forget(const D3DIndexBuffer *buffer)
+{
+	int index;
+
+	for (index = 0; index < UWP_TRACKED_INDEX_BUFFERS; index++)
+	{
+		if (uwp_tracked_ibs[index].buffer == buffer)
+			memset(&uwp_tracked_ibs[index], 0, sizeof(uwp_tracked_ibs[index]));
+	}
+}
+#endif
+
+static void dynamic_index_buffer_forget(const D3DIndexBuffer *buffer)
+{
+	int index;
+
+#ifdef HALO_XBOX_UWP
+	uwp_tracked_ib_forget(buffer);
+#endif
+	for (index = 0; index < DYNAMIC_INDEX_BUFFERS; index++)
+	{
+		if (dynamic_index_buffers[index].buffer == buffer)
+			memset(&dynamic_index_buffers[index], 0, sizeof(dynamic_index_buffers[index]));
+	}
+}
+
 /* (D3DResource_Release) */
 static void dynamic_vertex_buffer_forget(const D3DVertexBuffer *buffer)
 {
@@ -721,8 +821,8 @@ void WINAPI D3DVertexBuffer_Lock(D3DVertexBuffer *buffer, UINT offset, UINT size
 #endif
 	*data = buffer->Data ? (BYTE *)resource_data(buffer->Data) + offset : NULL;
 #ifdef HALO_XBOX_UWP
-	if (*data && !(flags & D3DLOCK_READONLY) && (buffer->Common & D3DCOMMON_D3DCREATED) &&
-		!d3d8_dynamic_vertex_data(buffer->Data))
+	BOOL uwp_was_dynamic = (*data && d3d8_dynamic_vertex_data(buffer->Data));
+	if (*data && !(flags & D3DLOCK_READONLY) && (buffer->Common & D3DCOMMON_D3DCREATED) && !uwp_was_dynamic)
 	{
 		static const D3DVertexBuffer *last_locked;
 		static int lock_streak;
@@ -748,12 +848,25 @@ void WINAPI D3DVertexBuffer_Lock(D3DVertexBuffer *buffer, UINT offset, UINT size
 #ifdef HALO_CONSOLE_NO_WRITE_WATCH
 	/* as lock_level: the vertex mirror (d3d8_gl.c) cannot see the write
 	coming, so the lock says it (the detail objects - grass - rebuild their
-	vertices in a locked buffer every frame). Size 0 is the whole buffer. */
-	if (*data)
+	vertices in a locked buffer every frame). Size 0 is the whole buffer.
+	On UWP, read-only locks and already-tracked dynamic VBs bypass the static
+	vertex cache, so skipping prepare_write preserves the global watch serial. */
+	if (*data && !(flags & D3DLOCK_READONLY)
+#ifdef HALO_XBOX_UWP
+		&& !uwp_was_dynamic
+#endif
+		)
 	{
 		if (!size)
 		{
-			unsigned long length = platform_contiguous_block_size(resource_data(buffer->Data));
+			unsigned long length =
+#ifdef HALO_XBOX_UWP
+				uwp_tracked_vb_length(buffer);
+			if (!length)
+				length = platform_contiguous_block_size(resource_data(buffer->Data));
+#else
+				platform_contiguous_block_size(resource_data(buffer->Data));
+#endif
 
 			size = length > offset ? (UINT)(length - offset) : 0;
 		}
@@ -801,6 +914,11 @@ HRESULT WINAPI D3DDevice_CreateIndexBuffer(UINT length, DWORD usage, D3DFORMAT f
 #else
 	buffer->Data = (DWORD)memory;
 #endif
+#ifdef HALO_XBOX_UWP
+	uwp_tracked_ib_note(buffer, length);
+#endif
+	if (usage & D3DUSAGE_DYNAMIC)
+		dynamic_index_buffer_note(buffer, length);
 	*result = buffer;
 	return S_OK;
 }
@@ -817,9 +935,20 @@ void d3d8_index_buffer_locked(D3DIndexBuffer *buffer, UINT offset, UINT size)
 
 	if (!data)
 		return;
+#ifdef HALO_XBOX_UWP
+	if (d3d8_dynamic_index_data(buffer->Data))
+		return;
+#endif
 	if (!size)
 	{
-		unsigned long length = platform_contiguous_block_size(data);
+		unsigned long length =
+#ifdef HALO_XBOX_UWP
+			uwp_tracked_ib_length(buffer);
+		if (!length)
+			length = platform_contiguous_block_size(data);
+#else
+			platform_contiguous_block_size(data);
+#endif
 
 		size = length > offset ? (UINT)(length - offset) : 0;
 	}

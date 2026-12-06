@@ -4963,6 +4963,12 @@ void main_loop(
 					player_control_update((real)main_globals.halt_time_scale*main_globals.seconds_elapsed);
 
 					HALO_PERF_BEGIN(_halo_perf_network);
+#ifdef HALO_XBOX_UWP
+					{
+						double uwp_perf_now(void);
+						void uwp_perf_net_add(double seconds);
+						double uwp_net_t0 = uwp_perf_now();
+#endif
 					connection = main_globals.connection;
 					if (connection>_game_connection_local && connection<=_game_connection_network_server && !MAIN_CE_SESSION_ACTIVE() &&
 						!network_game_client_end_frame())
@@ -4971,6 +4977,10 @@ void main_loop(
 						MAIN_STAGE("network_game_abort");
 						network_game_abort();
 					}
+#ifdef HALO_XBOX_UWP
+						uwp_perf_net_add(uwp_perf_now() - uwp_net_t0);
+					}
+#endif
 					HALO_PERF_END(_halo_perf_network);
 
 					MAIN_STAGE("game_time_update");
@@ -5031,13 +5041,33 @@ void main_loop(
 					profile_render_start();
 					MAIN_STAGE("render_interpolation_frame_begin");
 #ifdef HALO_PORT_FRAMES_BETWEEN_TICKS
+#ifdef HALO_XBOX_UWP
+					{
+						double uwp_perf_now(void);
+						void uwp_perf_interp_add(double seconds);
+						double uwp_it0 = uwp_perf_now();
+						render_interpolation_frame_begin();
+						uwp_perf_interp_add(uwp_perf_now() - uwp_it0);
+					}
+#else
 					render_interpolation_frame_begin();
+#endif
 					MAIN_STAGE("main_game_render");
 					HALO_PERF_BEGIN(_halo_perf_render);
 					main_game_render((double)main_globals.seconds_elapsed);
 					HALO_PERF_END(_halo_perf_render);
 					MAIN_STAGE("render_interpolation_frame_end");
+#ifdef HALO_XBOX_UWP
+					{
+						double uwp_perf_now(void);
+						void uwp_perf_interp_add(double seconds);
+						double uwp_it1 = uwp_perf_now();
+						render_interpolation_frame_end();
+						uwp_perf_interp_add(uwp_perf_now() - uwp_it1);
+					}
+#else
 					render_interpolation_frame_end();
+#endif
 					MAIN_STAGE("profile_render_end");
 #else
 					HALO_PERF_BEGIN(_halo_perf_render);

@@ -348,7 +348,7 @@ once, well under bgfx's vertex buffers (16384), which the other buffers
 share; past it, a range streams. HALO_BGFX_VERTEX_CACHE=every keeps every
 range at its first draw, as before */
 #ifdef HALO_XBOX_UWP
-#define BG_VERTEX_UNUSED_SECONDS 8.0
+#define BG_VERTEX_UNUSED_SECONDS 120.0
 #else
 #define BG_VERTEX_UNUSED_SECONDS 10.0
 #endif
@@ -361,18 +361,18 @@ few frames, each of which made a new buffer each time. At most
 BG_VERTEX_DYNAMIC_MAXIMUM of them (bgfx has 4096 dynamic vertex buffers) */
 #ifdef HALO_XBOX_UWP
 #define BG_VERTEX_DYNAMIC_MAXIMUM 256
-#define BG_VERTEX_PROMOTE_DRAWS 12
+#define BG_VERTEX_PROMOTE_DRAWS 4
 #define BG_VERTEX_MIN_CACHE_VERTICES 13
 #define BG_VERTEX_REWRITE_FRAMES 2
 #define BG_VERTEX_VOLATILE_REWRITES 2
 #define BG_VERTEX_VOLATILE_FRAMES 600
 #define BG_INDEX_BUCKETS 2048
-#define BG_INDEX_KEPT_MAXIMUM 4096
+#define BG_INDEX_KEPT_MAXIMUM 8192
 #define BG_INDEX_PROMOTE_DRAWS 4
 #define BG_INDEX_REWRITE_FRAMES 2
 #define BG_INDEX_VOLATILE_REWRITES 2
 #define BG_INDEX_VOLATILE_FRAMES 600
-#define BG_INDEX_UNUSED_SECONDS 10.0
+#define BG_INDEX_UNUSED_SECONDS 120.0
 #define BG_INDEX_SEEN_FRAMES 60
 #define BG_BATCH_MAX_VERTS 2048
 #define BG_BATCH_MAX_INDICES 4096
@@ -5190,6 +5190,30 @@ static void bg_indices_offset(D3DPRIMITIVETYPE type, const WORD *source, unsigne
 			}
 		}
 		break;
+	case D3DPT_TRIANGLESTRIP:
+	case D3DPT_QUADSTRIP:
+		if (count >= 3)
+		{
+			for (index = 0; index + 2 < count; index++)
+			{
+				WORD i0 = BG_OFF_INDEX(index);
+				WORD i1 = BG_OFF_INDEX(index + 1);
+				WORD i2 = BG_OFF_INDEX(index + 2);
+				if (index & 1)
+				{
+					*out++ = i0;
+					*out++ = i2;
+					*out++ = i1;
+				}
+				else
+				{
+					*out++ = i0;
+					*out++ = i1;
+					*out++ = i2;
+				}
+			}
+		}
+		break;
 	default:
 		count = (count / 3) * 3;
 		for (index = 0; index < count; index++)
@@ -5476,9 +5500,10 @@ static void bg_index_cache_trim(void)
 {
 	static unsigned long cursor;
 	unsigned long scanned, released = 0;
-	unsigned long budget = bg_index_kept > 2048 ? 256 : 128;
+	unsigned long max_scan = bg_index_kept > 4096 ? 512 : 128;
+	unsigned long budget = bg_index_kept > 4096 ? 256 : 64;
 
-	for (scanned = 0; scanned < BG_INDEX_BUCKETS && released < budget; scanned++)
+	for (scanned = 0; scanned < max_scan && released < budget; scanned++)
 	{
 		unsigned long bucket = (cursor + scanned) % BG_INDEX_BUCKETS;
 		struct bg_index_entry **link = &bg_index_buckets[bucket];
@@ -5521,7 +5546,8 @@ static bgfx_index_buffer_handle_t bg_index_cache_get(D3DPRIMITIVETYPE type, BOOL
 		return none;
 	}
 	address = (unsigned long)XBOX_ADDRESS(indices);
-	if (address < PLATFORM_CONTIGUOUS_BASE ||
+	if (d3d8_dynamic_index_data(address) ||
+		address < PLATFORM_CONTIGUOUS_BASE ||
 		address - PLATFORM_CONTIGUOUS_BASE + bytes > PLATFORM_CONTIGUOUS_SIZE)
 	{
 		bg_index_scan(indices, count, minimum_out, maximum_out);
@@ -5669,9 +5695,10 @@ static void bg_vertex_cache_trim(void)
 #ifdef HALO_XBOX_UWP
 	static unsigned long cursor;
 	unsigned long scanned, released = 0;
-	unsigned long budget = bg.vertex_kept > 4096 ? 256 : 128;
+	unsigned long max_scan = (bg.vertex_kept > 4096 || bg.vertex_cache_bytes > (256UL << 20)) ? 1024 : 256;
+	unsigned long budget = bg.vertex_kept > 4096 ? 256 : 64;
 
-	for (scanned = 0; scanned < BG_VERTEX_BUCKETS && released < budget; scanned++)
+	for (scanned = 0; scanned < max_scan && released < budget; scanned++)
 	{
 		unsigned long bucket = (cursor + scanned) % BG_VERTEX_BUCKETS;
 		struct bg_vertex_entry **link = &bg.vertex_buckets[bucket];
@@ -6820,6 +6847,16 @@ static double uwp_tick_sum;
 static double uwp_scene_sum;
 static double uwp_sound_sum;
 static double uwp_events_sum;
+static double uwp_vis_sum;
+static double uwp_obj_sum;
+static double uwp_shd_sum;
+static double uwp_bsp_sum;
+static double uwp_fx_sum;
+static double uwp_hud_sum;
+static double uwp_net_sum;
+static double uwp_interp_sum;
+static double uwp_blit_sum;
+static double uwp_trim_sum;
 static unsigned long uwp_batched_draws;
 
 double uwp_perf_now(void)
@@ -6846,6 +6883,15 @@ void uwp_perf_events_add(double seconds)
 {
 	uwp_events_sum += seconds;
 }
+
+void uwp_perf_scene_vis_add(double seconds) { uwp_vis_sum += seconds; }
+void uwp_perf_scene_obj_add(double seconds) { uwp_obj_sum += seconds; }
+void uwp_perf_scene_shd_add(double seconds) { uwp_shd_sum += seconds; }
+void uwp_perf_scene_bsp_add(double seconds) { uwp_bsp_sum += seconds; }
+void uwp_perf_scene_fx_add(double seconds) { uwp_fx_sum += seconds; }
+void uwp_perf_scene_hud_add(double seconds) { uwp_hud_sum += seconds; }
+void uwp_perf_net_add(double seconds) { uwp_net_sum += seconds; }
+void uwp_perf_interp_add(double seconds) { uwp_interp_sum += seconds; }
 
 /* consecutive small-draw coalescer: merges back-to-back streamed quad/fan/triangle
 draws (decals, text glyphs, HUD quads, sprites, particles) that share identical
@@ -7170,14 +7216,17 @@ static void bg_draw_ex(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long firs
 		!BGFX_HANDLE_IS_VALID(cached_ib) && !wire && !bg.test_active &&
 		!key.per_pixel_lighting && !plasma_mask && !key.opensauce_model && !key.opensauce_lightmap &&
 		vertex_count <= BG_BATCH_DRAW_MAX_VERTS &&
-		(type == D3DPT_QUADLIST || type == D3DPT_TRIANGLEFAN || type == D3DPT_POLYGON || type == D3DPT_TRIANGLELIST)
+		(type == D3DPT_QUADLIST || type == D3DPT_TRIANGLEFAN || type == D3DPT_POLYGON ||
+		 type == D3DPT_TRIANGLELIST || type == D3DPT_TRIANGLESTRIP)
 #ifdef HALO_SHADER_PREP
 		&& !render_enumerate_active()
 #endif
 		)
 	{
-		unsigned long batch_icount = (type == D3DPT_TRIANGLELIST) ?
-			((indices ? index_count : vertex_count) / 3) * 3 : generated;
+		unsigned long raw_count = indices ? index_count : vertex_count;
+		unsigned long batch_icount = (type == D3DPT_TRIANGLELIST) ? (raw_count / 3) * 3 :
+			(type == D3DPT_TRIANGLESTRIP) ? (raw_count >= 3 ? (raw_count - 2) * 3 : 0) :
+			generated;
 		if (batch_icount > 0 && batch_icount <= BG_BATCH_MAX_INDICES)
 		{
 			struct bg_batch_key bkey;
@@ -10434,6 +10483,9 @@ static void bg_present(void)
 	static long screenshot_every = -1;
 	int letterbox[4] = { 0, 0, 0, 0 };
 
+#ifdef HALO_XBOX_UWP
+	double uwp_blit_t0 = stats_seconds();
+#endif
 	bg_batch_flush();
 	if (screenshot_every < 0)
 		screenshot_every = *config_string("debug.screenshot_directory") ? config_integer("debug.screenshot_every") : 0;
@@ -10450,6 +10502,9 @@ static void bg_present(void)
 			bg.window_width, bg.window_height);
 #endif
 	}
+#ifdef HALO_XBOX_UWP
+	uwp_blit_sum += stats_seconds() - uwp_blit_t0;
+#endif
 	/* (debug.test_input's shot too, as the window: xinput_sdl.c) */
 	if (test_screenshot_requested && *config_string("debug.screenshot_directory"))
 	{
@@ -10615,6 +10670,17 @@ static void bg_present(void)
 						st ? (unsigned)st->numDynamicVertexBuffers : 0u,
 						bg.vertex_kept,
 						bg_index_kept);
+					platform_log("uwp-perf-detail: vis=%.1fms obj=%.1fms shd=%.1fms bsp=%.1fms fx=%.1fms hud=%.1fms | net=%.1fms interp=%.1fms blit=%.1fms trim=%.1fms",
+						(uwp_vis_sum * 1000.0) / (double)uwp_frames,
+						(uwp_obj_sum * 1000.0) / (double)uwp_frames,
+						(uwp_shd_sum * 1000.0) / (double)uwp_frames,
+						(uwp_bsp_sum * 1000.0) / (double)uwp_frames,
+						(uwp_fx_sum * 1000.0) / (double)uwp_frames,
+						(uwp_hud_sum * 1000.0) / (double)uwp_frames,
+						(uwp_net_sum * 1000.0) / (double)uwp_frames,
+						(uwp_interp_sum * 1000.0) / (double)uwp_frames,
+						(uwp_blit_sum * 1000.0) / (double)uwp_frames,
+						(uwp_trim_sum * 1000.0) / (double)uwp_frames);
 				}
 				uwp_window_start = frame_end;
 				uwp_frames = 0;
@@ -10624,6 +10690,16 @@ static void bg_present(void)
 				uwp_scene_sum = 0.0;
 				uwp_sound_sum = 0.0;
 				uwp_events_sum = 0.0;
+				uwp_vis_sum = 0.0;
+				uwp_obj_sum = 0.0;
+				uwp_shd_sum = 0.0;
+				uwp_bsp_sum = 0.0;
+				uwp_fx_sum = 0.0;
+				uwp_hud_sum = 0.0;
+				uwp_net_sum = 0.0;
+				uwp_interp_sum = 0.0;
+				uwp_blit_sum = 0.0;
+				uwp_trim_sum = 0.0;
 				uwp_batched_draws = 0;
 				uwp_rsub_sum = 0.0;
 				uwp_pres_sum = 0.0;
@@ -10643,6 +10719,16 @@ static void bg_present(void)
 			uwp_scene_sum = 0.0;
 			uwp_sound_sum = 0.0;
 			uwp_events_sum = 0.0;
+			uwp_vis_sum = 0.0;
+			uwp_obj_sum = 0.0;
+			uwp_shd_sum = 0.0;
+			uwp_bsp_sum = 0.0;
+			uwp_fx_sum = 0.0;
+			uwp_hud_sum = 0.0;
+			uwp_net_sum = 0.0;
+			uwp_interp_sum = 0.0;
+			uwp_blit_sum = 0.0;
+			uwp_trim_sum = 0.0;
 			uwp_batched_draws = 0;
 		}
 		uwp_last_end = frame_end;
@@ -10751,13 +10837,19 @@ static void bg_present(void)
 	}
 	/* the next frame's */
 	bg.vertex_now = stats_seconds();
-	bg_vertex_cache_flush_stale();
 #ifdef HALO_XBOX_UWP
-	if (bg.frame % 15 == 0)
+	{
+		double uwp_trim_t0 = bg.vertex_now;
+		bg_vertex_cache_flush_stale();
+		if (bg.frame % 60 == 0 || ((bg.vertex_kept > 4096 || bg_index_kept > 4096) && bg.frame % 15 == 0))
+			bg_vertex_cache_trim();
+		uwp_trim_sum += stats_seconds() - uwp_trim_t0;
+	}
 #else
+	bg_vertex_cache_flush_stale();
 	if (bg.frame % 60 == 0)
-#endif
 		bg_vertex_cache_trim();
+#endif
 	bg.frame++;
 	bg.uniform_bytes = 0;
 	bg.view = 0;
