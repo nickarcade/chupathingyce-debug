@@ -604,49 +604,160 @@ static void dynamic_vertex_buffer_note(const D3DVertexBuffer *buffer, unsigned l
 }
 
 #ifdef HALO_XBOX_UWP
-#define UWP_TRACKED_VERTEX_BUFFERS 256
+#define UWP_TRACKED_VB_SLOTS 4096
+#define UWP_TRACKED_VB_MASK (UWP_TRACKED_VB_SLOTS - 1)
 static struct
 {
 	const D3DVertexBuffer *buffer;
+	unsigned long data;
 	unsigned long length;
-} uwp_tracked_vbs[UWP_TRACKED_VERTEX_BUFFERS];
+	unsigned char state; /* 0 = empty, 1 = occupied, 2 = tombstone */
+	unsigned char is_dynamic;
+} uwp_tracked_vbs[UWP_TRACKED_VB_SLOTS];
 
-static void uwp_tracked_vb_note(const D3DVertexBuffer *buffer, unsigned long length)
+static unsigned long uwp_vb_data_hash(unsigned long data)
 {
-	int index;
+	unsigned long h = data ^ (data >> 16);
+	h *= 0x45d9f3bUL;
+	return (h ^ (h >> 16)) & UWP_TRACKED_VB_MASK;
+}
 
-	for (index = 0; index < UWP_TRACKED_VERTEX_BUFFERS; index++)
+static void uwp_tracked_vb_note(const D3DVertexBuffer *buffer, unsigned long length, BOOL is_dynamic)
+{
+	unsigned long slot, start, first_tomb = UWP_TRACKED_VB_SLOTS, i;
+	unsigned long data = buffer ? buffer->Data : 0;
+
+	if (!buffer || !data || !length)
+		return;
+	start = uwp_vb_data_hash(data);
+	for (i = 0; i < UWP_TRACKED_VB_SLOTS; i++)
 	{
-		if (!uwp_tracked_vbs[index].buffer)
+		slot = (start + i) & UWP_TRACKED_VB_MASK;
+		if (uwp_tracked_vbs[slot].state == 1)
 		{
-			uwp_tracked_vbs[index].buffer = buffer;
-			uwp_tracked_vbs[index].length = length;
+			if (uwp_tracked_vbs[slot].data == data || uwp_tracked_vbs[slot].buffer == buffer)
+			{
+				uwp_tracked_vbs[slot].buffer = buffer;
+				uwp_tracked_vbs[slot].data = data;
+				uwp_tracked_vbs[slot].length = length;
+				uwp_tracked_vbs[slot].is_dynamic = (unsigned char)(is_dynamic != 0);
+				return;
+			}
+		}
+		else if (uwp_tracked_vbs[slot].state == 2)
+		{
+			if (first_tomb == UWP_TRACKED_VB_SLOTS)
+				first_tomb = slot;
+		}
+		else
+		{
+			if (first_tomb != UWP_TRACKED_VB_SLOTS)
+				slot = first_tomb;
+			uwp_tracked_vbs[slot].buffer = buffer;
+			uwp_tracked_vbs[slot].data = data;
+			uwp_tracked_vbs[slot].length = length;
+			uwp_tracked_vbs[slot].state = 1;
+			uwp_tracked_vbs[slot].is_dynamic = (unsigned char)(is_dynamic != 0);
 			return;
 		}
+	}
+	if (first_tomb != UWP_TRACKED_VB_SLOTS)
+	{
+		uwp_tracked_vbs[first_tomb].buffer = buffer;
+		uwp_tracked_vbs[first_tomb].data = data;
+		uwp_tracked_vbs[first_tomb].length = length;
+		uwp_tracked_vbs[first_tomb].state = 1;
+		uwp_tracked_vbs[first_tomb].is_dynamic = (unsigned char)(is_dynamic != 0);
 	}
 }
 
 static unsigned long uwp_tracked_vb_length(const D3DVertexBuffer *buffer)
 {
-	int index;
+	unsigned long start, slot, i;
+	unsigned long data = buffer ? buffer->Data : 0;
 
-	for (index = 0; index < UWP_TRACKED_VERTEX_BUFFERS; index++)
+	if (!buffer || !data)
+		return 0;
+	start = uwp_vb_data_hash(data);
+	for (i = 0; i < UWP_TRACKED_VB_SLOTS; i++)
 	{
-		if (uwp_tracked_vbs[index].buffer == buffer)
-			return uwp_tracked_vbs[index].length;
+		slot = (start + i) & UWP_TRACKED_VB_MASK;
+		if (uwp_tracked_vbs[slot].state == 0)
+			return 0;
+		if (uwp_tracked_vbs[slot].state == 1 && uwp_tracked_vbs[slot].buffer == buffer)
+			return uwp_tracked_vbs[slot].length;
 	}
 	return 0;
 }
 
+static void uwp_tracked_vb_mark_dynamic(const D3DVertexBuffer *buffer)
+{
+	unsigned long start, slot, i;
+	unsigned long data = buffer ? buffer->Data : 0;
+
+	if (!buffer || !data)
+		return;
+	start = uwp_vb_data_hash(data);
+	for (i = 0; i < UWP_TRACKED_VB_SLOTS; i++)
+	{
+		slot = (start + i) & UWP_TRACKED_VB_MASK;
+		if (uwp_tracked_vbs[slot].state == 0)
+			return;
+		if (uwp_tracked_vbs[slot].state == 1 && uwp_tracked_vbs[slot].buffer == buffer)
+		{
+			uwp_tracked_vbs[slot].is_dynamic = 1;
+			return;
+		}
+	}
+}
+
 static void uwp_tracked_vb_forget(const D3DVertexBuffer *buffer)
 {
-	int index;
+	unsigned long start, slot, i;
+	unsigned long data = buffer ? buffer->Data : 0;
 
-	for (index = 0; index < UWP_TRACKED_VERTEX_BUFFERS; index++)
+	if (!buffer || !data)
+		return;
+	start = uwp_vb_data_hash(data);
+	for (i = 0; i < UWP_TRACKED_VB_SLOTS; i++)
 	{
-		if (uwp_tracked_vbs[index].buffer == buffer)
-			memset(&uwp_tracked_vbs[index], 0, sizeof(uwp_tracked_vbs[index]));
+		slot = (start + i) & UWP_TRACKED_VB_MASK;
+		if (uwp_tracked_vbs[slot].state == 0)
+			return;
+		if (uwp_tracked_vbs[slot].state == 1 && uwp_tracked_vbs[slot].buffer == buffer)
+		{
+			uwp_tracked_vbs[slot].buffer = NULL;
+			uwp_tracked_vbs[slot].data = 0;
+			uwp_tracked_vbs[slot].length = 0;
+			uwp_tracked_vbs[slot].is_dynamic = 0;
+			uwp_tracked_vbs[slot].state = 2;
+			return;
+		}
 	}
+}
+
+unsigned long d3d8_static_vertex_buffer_size(unsigned long address)
+{
+	unsigned long start, slot, i;
+
+	if (!address)
+		return 0;
+	start = uwp_vb_data_hash(address);
+	for (i = 0; i < UWP_TRACKED_VB_SLOTS; i++)
+	{
+		slot = (start + i) & UWP_TRACKED_VB_MASK;
+		if (uwp_tracked_vbs[slot].state == 0)
+			return 0;
+		if (uwp_tracked_vbs[slot].state == 1 && uwp_tracked_vbs[slot].data == address)
+			return uwp_tracked_vbs[slot].is_dynamic ? 0 : uwp_tracked_vbs[slot].length;
+	}
+	return 0;
+}
+#else
+unsigned long d3d8_static_vertex_buffer_size(unsigned long address)
+{
+	(void)address;
+	return 0;
 }
 #endif
 
@@ -687,7 +798,7 @@ static void dynamic_index_buffer_note(const D3DIndexBuffer *buffer, unsigned lon
 }
 
 #ifdef HALO_XBOX_UWP
-#define UWP_TRACKED_INDEX_BUFFERS 256
+#define UWP_TRACKED_INDEX_BUFFERS 1024
 static struct
 {
 	const D3DIndexBuffer *buffer;
@@ -788,7 +899,7 @@ HRESULT WINAPI D3DDevice_CreateVertexBuffer(UINT length, DWORD usage, DWORD fvf,
 	buffer->Common = D3DCOMMON_TYPE_VERTEXBUFFER | D3DCOMMON_D3DCREATED | 1;
 	buffer->Data = PLATFORM_VIRTUAL_TO_PHYSICAL(memory);
 #ifdef HALO_XBOX_UWP
-	uwp_tracked_vb_note(buffer, length);
+	uwp_tracked_vb_note(buffer, length, (usage & D3DUSAGE_DYNAMIC) != 0);
 #endif
 	if (usage & D3DUSAGE_DYNAMIC)
 		dynamic_vertex_buffer_note(buffer, length);
@@ -834,7 +945,10 @@ void WINAPI D3DVertexBuffer_Lock(D3DVertexBuffer *buffer, UINT offset, UINT size
 				if (!len && size)
 					len = offset + size;
 				if (len)
+				{
 					dynamic_vertex_buffer_note(buffer, len);
+					uwp_tracked_vb_mark_dynamic(buffer);
+				}
 				lock_streak = 0;
 			}
 		}

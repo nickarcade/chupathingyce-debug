@@ -5777,21 +5777,69 @@ them: a vertex buffer, or a dynamic one in *dynamic_out; neither when they
 are to stream (outside the contiguous window, rewritten often, or no room) */
 static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shader_object *declaration,
 	unsigned long first, unsigned long vertex_count, unsigned short inputs_used,
-	bgfx_dynamic_vertex_buffer_handle_t *dynamic_out)
+	bgfx_dynamic_vertex_buffer_handle_t *dynamic_out, unsigned long *start_out)
 {
 	bgfx_vertex_buffer_handle_t none = BGFX_INVALID_HANDLE;
 	unsigned long previous_use;
 	BOOL to_dynamic = FALSE;
 	unsigned long address[16], stride[16], stream, index, hash, generation = 0, watch_ser;
 	unsigned long max_stream = 0;
+	unsigned long cache_first = first, cache_count = vertex_count, start_vertex = 0;
+	unsigned long promote_draws = BG_VERTEX_PROMOTE_DRAWS;
 	unsigned short provided = bg_vertex_provided(declaration);
 	unsigned short needed = (unsigned short)(inputs_used & ~provided);
 	struct bg_vertex_entry *entry;
 	const bgfx_memory_t *memory;
 
 	*dynamic_out = (bgfx_dynamic_vertex_buffer_handle_t)BGFX_INVALID_HANDLE;
+	*start_out = 0;
 	memset(address, 0, sizeof(address));
 	memset(stride, 0, sizeof(stride));
+#ifdef HALO_XBOX_UWP
+	{
+		BOOL all_static = TRUE;
+		BOOL has_stream = FALSE;
+		unsigned long whole_verts = ~0UL;
+		unsigned int seen_streams = 0;
+
+		for (index = 0; index < declaration->element_count; index++)
+		{
+			const struct vertex_element *element = &declaration->elements[index];
+			unsigned long s = element->stream;
+			unsigned long vb_bytes, s_stride, s_verts;
+
+			if (!device.streams[s].data || element->type == D3DVSDT_NONE || (seen_streams & (1U << s)))
+				continue;
+			seen_streams |= (1U << s);
+			has_stream = TRUE;
+			if (!bg.vertex_keep_every && d3d8_dynamic_vertex_data(device.streams[s].data))
+				return none;
+			s_stride = device.streams[s].stride;
+			vb_bytes = s_stride ? d3d8_static_vertex_buffer_size(device.streams[s].data) : 0;
+			if (!vb_bytes)
+			{
+				all_static = FALSE;
+				break;
+			}
+			s_verts = vb_bytes / s_stride;
+			if (s_verts < whole_verts)
+				whole_verts = s_verts;
+		}
+		if (has_stream && all_static && whole_verts >= BG_VERTEX_MIN_CACHE_VERTICES &&
+			whole_verts <= 65536UL && first + vertex_count <= whole_verts &&
+			whole_verts * BG_VERTEX_BYTES <= (16UL << 20))
+		{
+			cache_first = 0;
+			cache_count = whole_verts;
+			start_vertex = first;
+			promote_draws = 2;
+		}
+		else if (vertex_count < BG_VERTEX_MIN_CACHE_VERTICES)
+		{
+			return none;
+		}
+	}
+#endif
 	for (index = 0; index < declaration->element_count; index++)
 	{
 		const struct vertex_element *element = &declaration->elements[index];
@@ -5806,15 +5854,15 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 			return none;
 		stride[stream] = device.streams[stream].stride;
 		address[stream] = (unsigned long)XBOX_ADDRESS(PLATFORM_PHYSICAL_TO_VIRTUAL(device.streams[stream].data)) +
-			first * stride[stream];
+			cache_first * stride[stream];
 		start = address[stream] - PLATFORM_CONTIGUOUS_BASE;
 		if (address[stream] < PLATFORM_CONTIGUOUS_BASE ||
-			start + (stride[stream] ? stride[stream] * vertex_count : 64) > PLATFORM_CONTIGUOUS_SIZE)
+			start + (stride[stream] ? stride[stream] * cache_count : 64) > PLATFORM_CONTIGUOUS_SIZE)
 			return none;
 		if (stream > max_stream)
 			max_stream = stream;
 	}
-	hash = (unsigned long)(uintptr_t)declaration * 31 + vertex_count;
+	hash = (unsigned long)(uintptr_t)declaration * 31 + cache_count;
 	for (stream = 0; stream <= max_stream; stream++)
 		hash = hash * 33 + address[stream];
 	hash = (hash ^ (hash >> 13) ^ (hash >> 23)) % BG_VERTEX_BUCKETS;
@@ -5824,7 +5872,7 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 
 		for (entry = bg.vertex_buckets[hash]; entry; entry = entry->next)
 		{
-			if (entry->declaration == declaration && entry->vertex_count == vertex_count &&
+			if (entry->declaration == declaration && entry->vertex_count == cache_count &&
 				entry->provided == provided && entry->element_count == declaration->element_count &&
 				!memcmp(entry->address, address, sizeof(address)) && !memcmp(entry->stride, stride, sizeof(stride)) &&
 				!memcmp(entry->elements, declaration->elements, declaration->element_count * sizeof(entry->elements[0])))
@@ -5858,7 +5906,7 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 		entry->element_count = declaration->element_count;
 		memcpy(entry->address, address, sizeof(address));
 		memcpy(entry->stride, stride, sizeof(stride));
-		entry->vertex_count = vertex_count;
+		entry->vertex_count = cache_count;
 		entry->provided = provided;
 		entry->buffer = none;
 		entry->dynamic = (bgfx_dynamic_vertex_buffer_handle_t)BGFX_INVALID_HANDLE;
@@ -5868,7 +5916,7 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 	previous_use = entry->used_frame;
 	entry->used_frame = bg.frame;
 	entry->used_seconds = bg.vertex_now;
-	if (entry->draws < BG_VERTEX_PROMOTE_DRAWS)
+	if (entry->draws < promote_draws)
 		entry->draws++;
 	if (entry->volatile_frame && bg.frame - entry->volatile_frame < BG_VERTEX_VOLATILE_FRAMES)
 		return none;
@@ -5878,7 +5926,7 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 	range six times and run out of the half of the transient buffer it has:
 	bg_enumerate_room) */
 	if (!bg.vertex_keep_every && !bg_vertex_entry_kept(entry) &&
-		((entry->draws < BG_VERTEX_PROMOTE_DRAWS
+		((entry->draws < promote_draws
 #ifdef HALO_SHADER_PREP
 			&& !render_enumerate_active()
 #endif
@@ -5897,11 +5945,11 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 			{
 #ifdef HALO_XBOX_UWP
 				unsigned long newest = memory_watch_generation_since(address[stream],
-					stride[stream] ? stride[stream] * vertex_count : 64,
+					stride[stream] ? stride[stream] * cache_count : 64,
 					bg_vertex_entry_kept(entry) ? entry->generation : 0);
 #else
 				unsigned long newest = memory_watch_generation(address[stream],
-					stride[stream] ? stride[stream] * vertex_count : 64);
+					stride[stream] ? stride[stream] * cache_count : 64);
 #endif
 
 				if (newest > generation)
@@ -5928,6 +5976,7 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 	if (bg_vertex_entry_kept(entry) && generation <= entry->generation)
 	{
 		*dynamic_out = entry->dynamic;
+		*start_out = start_vertex;
 		return entry->buffer;
 	}
 	if (bg_vertex_entry_kept(entry))
@@ -5965,7 +6014,7 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 		}
 	}
 	if (!BGFX_HANDLE_IS_VALID(entry->dynamic) &&
-		bg.vertex_cache_bytes + vertex_count * BG_VERTEX_BYTES > BG_VERTEX_CACHE_BUDGET)
+		bg.vertex_cache_bytes + cache_count * BG_VERTEX_BYTES > BG_VERTEX_CACHE_BUDGET)
 		return none;
 	/* protect first, so a write racing with the conversion is noticed */
 	generation = 0;
@@ -5973,7 +6022,7 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 	{
 		if (address[stream])
 		{
-			unsigned long size = stride[stream] ? stride[stream] * vertex_count : 64;
+			unsigned long size = stride[stream] ? stride[stream] * cache_count : 64;
 			unsigned long newest;
 
 			memory_watch_protect(address[stream], size);
@@ -5982,11 +6031,11 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 				generation = newest;
 		}
 	}
-	memory = bgfx_alloc((uint32_t)(vertex_count * BG_VERTEX_BYTES));
+	memory = bgfx_alloc((uint32_t)(cache_count * BG_VERTEX_BYTES));
 	{
 		double start = stats_seconds();
 
-		bg_vertices_convert(memory->data, declaration, first, vertex_count, entry->attributes_mask);
+		bg_vertices_convert(memory->data, declaration, cache_first, cache_count, entry->attributes_mask);
 		bg.account.vertex_seconds += stats_seconds() - start;
 	}
 	entry->generation = generation;
@@ -5998,6 +6047,7 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 		bg.minute_vertex_updated++;
 		bg_vertex_map.updated++;
 		*dynamic_out = entry->dynamic;
+		*start_out = start_vertex;
 		return none;
 	}
 	if (to_dynamic)
@@ -6006,23 +6056,25 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 		if (BGFX_HANDLE_IS_VALID(entry->dynamic))
 		{
 			bg.vertex_dynamic++;
-			bg.vertex_cache_bytes += vertex_count * BG_VERTEX_BYTES;
+			bg.vertex_cache_bytes += cache_count * BG_VERTEX_BYTES;
 			bg.vertex_kept++;
 			bg.stat_vertex_made++;
 			bg.minute_vertex_made++;
 			bg_vertex_map.made++;
 		}
 		*dynamic_out = entry->dynamic;
+		*start_out = start_vertex;
 		return none;
 	}
 	entry->buffer = bgfx_create_vertex_buffer(memory, &bg.layout, BGFX_BUFFER_NONE);
 	if (BGFX_HANDLE_IS_VALID(entry->buffer))
 	{
-		bg.vertex_cache_bytes += vertex_count * BG_VERTEX_BYTES;
+		bg.vertex_cache_bytes += cache_count * BG_VERTEX_BYTES;
 		bg.vertex_kept++;
 		bg.stat_vertex_made++;
 		bg.minute_vertex_made++;
 		bg_vertex_map.made++;
+		*start_out = start_vertex;
 	}
 	return entry->buffer;
 }
@@ -6857,6 +6909,10 @@ static double uwp_net_sum;
 static double uwp_interp_sum;
 static double uwp_blit_sum;
 static double uwp_trim_sum;
+static double uwp_inp_sum;
+static double uwp_ui_sum;
+static double uwp_rfrm_sum;
+static double uwp_swap_sum;
 static unsigned long uwp_batched_draws;
 
 double uwp_perf_now(void)
@@ -6892,6 +6948,10 @@ void uwp_perf_scene_fx_add(double seconds) { uwp_fx_sum += seconds; }
 void uwp_perf_scene_hud_add(double seconds) { uwp_hud_sum += seconds; }
 void uwp_perf_net_add(double seconds) { uwp_net_sum += seconds; }
 void uwp_perf_interp_add(double seconds) { uwp_interp_sum += seconds; }
+void uwp_perf_inp_add(double seconds) { uwp_inp_sum += seconds; }
+void uwp_perf_ui_add(double seconds) { uwp_ui_sum += seconds; }
+void uwp_perf_rfrm_add(double seconds) { uwp_rfrm_sum += seconds; }
+void uwp_perf_swap_add(double seconds) { uwp_swap_sum += seconds; }
 
 /* consecutive small-draw coalescer: merges back-to-back streamed quad/fan/triangle
 draws (decals, text glyphs, HUD quads, sprites, particles) that share identical
@@ -7163,12 +7223,9 @@ static void bg_draw_ex(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long firs
 	}
 #endif
 	unsigned short inputs_used = bg_program_inputs_used(program);
-#ifdef HALO_XBOX_UWP
-	if (!immediate && BGFX_HANDLE_IS_VALID(handle) && vertex_count >= BG_VERTEX_MIN_CACHE_VERTICES)
-#else
+	unsigned long cached_start = 0;
 	if (!immediate && BGFX_HANDLE_IS_VALID(handle))
-#endif
-		cached = bg_vertex_cache_get(declaration, first, vertex_count, inputs_used, &cached_dynamic);
+		cached = bg_vertex_cache_get(declaration, first, vertex_count, inputs_used, &cached_dynamic, &cached_start);
 #ifdef HALO_SHADER_PREP
 	/* (and it leaves half of the frame's uniform space and transient
 	buffers to the frame that is shown: past it, its draws are left out) */
@@ -7391,12 +7448,12 @@ static void bg_draw_ex(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long firs
 	all sixteen registers already) */
 	if (BGFX_HANDLE_IS_VALID(cached))
 	{
-		bgfx_set_vertex_buffer(0, cached, 0, (uint32_t)vertex_count);
+		bgfx_set_vertex_buffer(0, cached, (uint32_t)cached_start, (uint32_t)vertex_count);
 		bg.stat_cached_vertices += vertex_count;
 	}
 	else if (BGFX_HANDLE_IS_VALID(cached_dynamic))
 	{
-		bgfx_set_dynamic_vertex_buffer(0, cached_dynamic, 0, (uint32_t)vertex_count);
+		bgfx_set_dynamic_vertex_buffer(0, cached_dynamic, (uint32_t)cached_start, (uint32_t)vertex_count);
 		bg.stat_cached_vertices += vertex_count;
 	}
 	else if (BGFX_HANDLE_IS_VALID(own_vertices))
@@ -10670,7 +10727,7 @@ static void bg_present(void)
 						st ? (unsigned)st->numDynamicVertexBuffers : 0u,
 						bg.vertex_kept,
 						bg_index_kept);
-					platform_log("uwp-perf-detail: vis=%.1fms obj=%.1fms shd=%.1fms bsp=%.1fms fx=%.1fms hud=%.1fms | net=%.1fms interp=%.1fms blit=%.1fms trim=%.1fms",
+					platform_log("uwp-perf-detail: vis=%.1fms obj=%.1fms shd=%.1fms bsp=%.1fms fx=%.1fms hud=%.1fms | net=%.1fms inp=%.1fms ui=%.1fms rfrm=%.1fms swap=%.1fms blit=%.1fms trim=%.1fms",
 						(uwp_vis_sum * 1000.0) / (double)uwp_frames,
 						(uwp_obj_sum * 1000.0) / (double)uwp_frames,
 						(uwp_shd_sum * 1000.0) / (double)uwp_frames,
@@ -10678,7 +10735,10 @@ static void bg_present(void)
 						(uwp_fx_sum * 1000.0) / (double)uwp_frames,
 						(uwp_hud_sum * 1000.0) / (double)uwp_frames,
 						(uwp_net_sum * 1000.0) / (double)uwp_frames,
-						(uwp_interp_sum * 1000.0) / (double)uwp_frames,
+						(uwp_inp_sum * 1000.0) / (double)uwp_frames,
+						(uwp_ui_sum * 1000.0) / (double)uwp_frames,
+						(uwp_rfrm_sum * 1000.0) / (double)uwp_frames,
+						(uwp_swap_sum * 1000.0) / (double)uwp_frames,
 						(uwp_blit_sum * 1000.0) / (double)uwp_frames,
 						(uwp_trim_sum * 1000.0) / (double)uwp_frames);
 				}
@@ -10700,6 +10760,10 @@ static void bg_present(void)
 				uwp_interp_sum = 0.0;
 				uwp_blit_sum = 0.0;
 				uwp_trim_sum = 0.0;
+				uwp_inp_sum = 0.0;
+				uwp_ui_sum = 0.0;
+				uwp_rfrm_sum = 0.0;
+				uwp_swap_sum = 0.0;
 				uwp_batched_draws = 0;
 				uwp_rsub_sum = 0.0;
 				uwp_pres_sum = 0.0;
@@ -10729,6 +10793,10 @@ static void bg_present(void)
 			uwp_interp_sum = 0.0;
 			uwp_blit_sum = 0.0;
 			uwp_trim_sum = 0.0;
+			uwp_inp_sum = 0.0;
+			uwp_ui_sum = 0.0;
+			uwp_rfrm_sum = 0.0;
+			uwp_swap_sum = 0.0;
 			uwp_batched_draws = 0;
 		}
 		uwp_last_end = frame_end;
@@ -10824,8 +10892,17 @@ static void bg_present(void)
 		bg.stat_cached_vertices = bg.stat_streamed_vertices = 0;
 		bg.drawn = bg.skipped = bg.stat_starved = bg.stat_overflow = bg.stat_tests = bg.stat_seen = bg.stat_waited = 0;
 	}
+#ifdef HALO_XBOX_UWP
+	{
+		double uwp_swap_t0 = stats_seconds();
+		platform_video_swap();
+		bg_window_update();
+		uwp_swap_sum += stats_seconds() - uwp_swap_t0;
+	}
+#else
 	platform_video_swap();
 	bg_window_update();
+#endif
 	/* (the map's first frame drawn through every shader: what it drew and
 	left out, and the pipelines made in play counted from here) */
 	if (bg.enumerate_drawn || bg.enumerate_skipped || bg.enumerate_repeats)

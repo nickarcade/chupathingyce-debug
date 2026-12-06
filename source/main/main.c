@@ -4758,6 +4758,12 @@ void main_loop(
 
 		MAIN_STAGE("profile_frame_start");
 		profile_frame_start();
+#ifdef HALO_XBOX_UWP
+		{
+			double uwp_perf_now(void);
+			void uwp_perf_inp_add(double seconds);
+			double uwp_inp_t0 = uwp_perf_now();
+#endif
 		MAIN_STAGE("input_frame_begin");
 		input_frame_begin();
 		MAIN_STAGE("input_update");
@@ -4773,6 +4779,10 @@ void main_loop(
 		shell_idle();
 		MAIN_STAGE("event_manager_update");
 		event_manager_update();
+#ifdef HALO_XBOX_UWP
+			uwp_perf_inp_add(uwp_perf_now() - uwp_inp_t0);
+		}
+#endif
 		MAIN_STAGE("telnet_console_process");
 		telnet_console_process();
 
@@ -4895,6 +4905,12 @@ void main_loop(
 
 			MAIN_STAGE("main_update_time");
 			main_update_time();
+#ifdef HALO_XBOX_UWP
+			{
+				double uwp_perf_now(void);
+				void uwp_perf_ui_add(double seconds);
+				double uwp_ui_t0 = uwp_perf_now();
+#endif
 			MAIN_STAGE("process_ui_widgets");
 			process_ui_widgets();
 #ifdef HALO_GAME_BROWSER
@@ -4916,6 +4932,10 @@ void main_loop(
 				MAIN_STAGE("game_list_claims_update");
 				game_list_claims_update();
 				discord_game_update();
+			}
+#endif
+#ifdef HALO_XBOX_UWP
+				uwp_perf_ui_add(uwp_perf_now() - uwp_ui_t0);
 			}
 #endif
 #ifdef HALO_PORT_GAME_REPORTS
@@ -5095,7 +5115,17 @@ void main_loop(
 
 			MAIN_STAGE("main_rasterizer_throttle");
 			HALO_PERF_BEGIN(_halo_perf_vsync_wait);
+#ifdef HALO_XBOX_UWP
+			{
+				double uwp_perf_now(void);
+				void uwp_perf_swap_add(double seconds);
+				double uwp_thr_t0 = uwp_perf_now();
+				main_rasterizer_throttle();
+				uwp_perf_swap_add(uwp_perf_now() - uwp_thr_t0);
+			}
+#else
 			main_rasterizer_throttle();
+#endif
 			HALO_PERF_END(_halo_perf_vsync_wait);
 
 			if (render_frame && !debug_no_drawing)
