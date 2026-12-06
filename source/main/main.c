@@ -4428,7 +4428,17 @@ static void main_game_render(
 	MAIN_STAGE("render: sound_render");
 	HALO_PERF_BEGIN(_halo_perf_sound);
 	HALO_PERF_BEGIN(_halo_perf_render_sound);
+#ifdef HALO_XBOX_UWP
+	{
+		double uwp_perf_now(void);
+		void uwp_perf_sound_add(double seconds);
+		double uwp_snd_t0 = uwp_perf_now();
+		sound_render();
+		uwp_perf_sound_add(uwp_perf_now() - uwp_snd_t0);
+	}
+#else
 	sound_render();
+#endif
 	HALO_PERF_END(_halo_perf_render_sound);
 	HALO_PERF_END(_halo_perf_sound);
 	force_single_screen = game_engine_force_single_screen();

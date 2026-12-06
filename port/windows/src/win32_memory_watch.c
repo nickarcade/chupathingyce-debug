@@ -1,8 +1,9 @@
 #ifdef HALO_XBOX_UWP
 /*
 Xbox One UWP write tracking using explicit user-space write notifications
-(HALO_CONSOLE_NO_WRITE_WATCH). Eliminates MEM_WRITE_WATCH page-table overhead
-and the per-frame 1 GB GetWriteWatch(WRITE_WATCH_FLAG_RESET) kernel scan.
+(HALO_CONSOLE_NO_WRITE_WATCH) with a 2-level L1-resident chunk summary
+(256 KB per chunk = 16 KB total) so checking static textures/VBs/IBs skips
+unmodified chunks in one L1 load without touching the 1 MB page array.
 */
 #include <windows.h>
 
@@ -10,10 +11,14 @@ and the per-frame 1 GB GetWriteWatch(WRITE_WATCH_FLAG_RESET) kernel scan.
 #define PLATFORM_CONTIGUOUS_SIZE 0x40000000UL
 #define WATCH_PAGE_SIZE 0x1000UL
 #define WATCH_PAGE_COUNT (PLATFORM_CONTIGUOUS_SIZE / WATCH_PAGE_SIZE)
+#define WATCH_CHUNK_SHIFT 6
+#define WATCH_CHUNK_PAGES (1UL << WATCH_CHUNK_SHIFT)
+#define WATCH_CHUNK_COUNT (WATCH_PAGE_COUNT >> WATCH_CHUNK_SHIFT)
 
 #include "../../../source/cseries/xbox_address.h"
 
-static volatile LONG page_generation[WATCH_PAGE_COUNT];
+static LONG page_generation[WATCH_PAGE_COUNT];
+static LONG chunk_generation[WATCH_CHUNK_COUNT];
 static volatile LONG current_generation = 1;
 
 static BOOL in_window(unsigned long address)
@@ -70,30 +75,51 @@ unsigned long memory_watch_serial(void)
 	return (unsigned long)current_generation;
 }
 
-unsigned long memory_watch_generation(unsigned long address, unsigned long size)
+unsigned long memory_watch_generation_since(unsigned long address, unsigned long size, unsigned long known)
 {
-	unsigned long first, last, page, newest = 0;
+	unsigned long first, last, first_chunk, last_chunk, chunk, newest = known;
 
 	if (!size || !in_window(address))
-		return 0;
+		return newest;
 	first = page_index(address);
 	if (size > PLATFORM_CONTIGUOUS_SIZE - (address - PLATFORM_CONTIGUOUS_BASE))
 		size = PLATFORM_CONTIGUOUS_SIZE - (address - PLATFORM_CONTIGUOUS_BASE);
 	last = page_index(address + size - 1);
 	if (last >= WATCH_PAGE_COUNT)
 		last = WATCH_PAGE_COUNT - 1;
-	for (page = first; page <= last; page++)
+	first_chunk = first >> WATCH_CHUNK_SHIFT;
+	last_chunk = last >> WATCH_CHUNK_SHIFT;
+	for (chunk = first_chunk; chunk <= last_chunk; chunk++)
 	{
-		unsigned long g = (unsigned long)page_generation[page];
-		if (g > newest)
-			newest = g;
+		unsigned long cgen = (unsigned long)chunk_generation[chunk];
+		unsigned long p, p_end;
+
+		if (cgen <= newest)
+			continue;
+		p = chunk == first_chunk ? first : (chunk << WATCH_CHUNK_SHIFT);
+		p_end = chunk == last_chunk ? last : ((chunk << WATCH_CHUNK_SHIFT) + WATCH_CHUNK_PAGES - 1);
+		for (; p <= p_end; p++)
+		{
+			unsigned long g = (unsigned long)page_generation[p];
+			if (g > newest)
+			{
+				newest = g;
+				if (newest >= cgen)
+					break;
+			}
+		}
 	}
 	return newest;
 }
 
+unsigned long memory_watch_generation(unsigned long address, unsigned long size)
+{
+	return memory_watch_generation_since(address, size, 0);
+}
+
 void memory_watch_prepare_write(void *address, unsigned long size)
 {
-	unsigned long first, last, page;
+	unsigned long first, last, page, first_chunk, last_chunk, chunk;
 	LONG gen;
 
 	if (!clip_to_window(address, size, &first, &last))
@@ -101,6 +127,13 @@ void memory_watch_prepare_write(void *address, unsigned long size)
 	gen = InterlockedIncrement(&current_generation);
 	for (page = first; page <= last; page++)
 		page_generation[page] = gen;
+	first_chunk = first >> WATCH_CHUNK_SHIFT;
+	last_chunk = last >> WATCH_CHUNK_SHIFT;
+	for (chunk = first_chunk; chunk <= last_chunk; chunk++)
+	{
+		if (gen > chunk_generation[chunk])
+			chunk_generation[chunk] = gen;
+	}
 }
 
 void memory_watch_forget(void *address, unsigned long size)
