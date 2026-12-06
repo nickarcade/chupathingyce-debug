@@ -5409,7 +5409,14 @@ static BOOL bg_vertex_entry_unused(const struct bg_vertex_entry *entry)
 	if (bg.vertex_keep_every)
 		return bg.frame - entry->used_frame > BG_VERTEX_UNUSED_FRAMES;
 	if (bg_vertex_entry_kept(entry))
+	{
+#ifdef HALO_XBOX_UWP
+		double unused_limit = bg.vertex_cache_bytes > (320UL << 20) ? 10.0 : BG_VERTEX_UNUSED_SECONDS;
+		return bg.vertex_now - entry->used_seconds > unused_limit;
+#else
 		return bg.vertex_now - entry->used_seconds > BG_VERTEX_UNUSED_SECONDS;
+#endif
+	}
 	/* (one that streams: kept as long as it is drawn, so that a range the
 	game keeps rewriting stays known as one) */
 	return bg.frame - entry->used_frame > BG_VERTEX_SEEN_FRAMES;
@@ -5826,8 +5833,9 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 				whole_verts = s_verts;
 		}
 		if (has_stream && all_static && whole_verts >= BG_VERTEX_MIN_CACHE_VERTICES &&
-			whole_verts <= 65536UL && first + vertex_count <= whole_verts &&
-			whole_verts * BG_VERTEX_BYTES <= (16UL << 20))
+			whole_verts <= 8192UL && first + vertex_count <= whole_verts &&
+			whole_verts * BG_VERTEX_BYTES <= (2UL << 20) &&
+			bg.vertex_cache_bytes < (384UL << 20))
 		{
 			cache_first = 0;
 			cache_count = whole_verts;
@@ -10713,7 +10721,7 @@ static void bg_present(void)
 						scene_ms = 0.0;
 					if (other_ms < 0.0)
 						other_ms = 0.0;
-					platform_log("uwp-perf: %.1f fps (%lu frames in %.2fs, avg=%.1fms worst=%.1fms tick=%.1fms scene=%.1fms draw=%.1fms other=%.1fms snd=%.1fms evt=%.1fms bgfx_wait=%.1fms rsub=%.1fms pres=%.1fms wrend=%.1fms) draws/f=%.0f merged=%.0f ovf=%lu vb=%u dyn=%u kept=%lu ib=%lu",
+					platform_log("uwp-perf: %.1f fps (%lu frames in %.2fs, avg=%.1fms worst=%.1fms tick=%.1fms scene=%.1fms draw=%.1fms other=%.1fms snd=%.1fms evt=%.1fms bgfx_wait=%.1fms rsub=%.1fms pres=%.1fms wrend=%.1fms) draws/f=%.0f merged=%.0f ovf=%lu vb=%u dyn=%u kept=%lu vcm=%luMB ib=%lu",
 						(double)uwp_frames / elapsed, uwp_frames, elapsed,
 						avg_ms, uwp_worst_dt * 1000.0,
 						tick_ms, scene_ms, draw_ms, other_ms, sound_ms, events_ms, wait_ms,
@@ -10726,6 +10734,7 @@ static void bg_present(void)
 						st ? (unsigned)st->numVertexBuffers : 0u,
 						st ? (unsigned)st->numDynamicVertexBuffers : 0u,
 						bg.vertex_kept,
+						bg.vertex_cache_bytes >> 20,
 						bg_index_kept);
 					platform_log("uwp-perf-detail: vis=%.1fms obj=%.1fms shd=%.1fms bsp=%.1fms fx=%.1fms hud=%.1fms | net=%.1fms inp=%.1fms ui=%.1fms rfrm=%.1fms swap=%.1fms blit=%.1fms trim=%.1fms",
 						(uwp_vis_sum * 1000.0) / (double)uwp_frames,
@@ -10918,7 +10927,7 @@ static void bg_present(void)
 	{
 		double uwp_trim_t0 = bg.vertex_now;
 		bg_vertex_cache_flush_stale();
-		if (bg.frame % 60 == 0 || ((bg.vertex_kept > 4096 || bg_index_kept > 4096) && bg.frame % 15 == 0))
+		if (bg.frame % 60 == 0 || ((bg.vertex_kept > 4096 || bg_index_kept > 4096 || bg.vertex_cache_bytes > (320UL << 20)) && bg.frame % 15 == 0))
 			bg_vertex_cache_trim();
 		uwp_trim_sum += stats_seconds() - uwp_trim_t0;
 	}
@@ -11414,8 +11423,8 @@ static BOOL bg_start(bgfx_renderer_type_t type, int width, int height)
 	/* (only the renderer asked for: the shaders here are only its) */
 	init.fallback = false;
 #ifdef HALO_XBOX_UWP
-	init.limits.maxTransientVbSize = 24u << 20;
-	init.limits.maxTransientIbSize = 4u << 20;
+	init.limits.maxTransientVbSize = 48u << 20;
+	init.limits.maxTransientIbSize = 8u << 20;
 #else
 	init.limits.maxTransientVbSize = 64u << 20;
 	init.limits.maxTransientIbSize = 8u << 20;
