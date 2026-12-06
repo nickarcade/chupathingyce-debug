@@ -900,11 +900,3 @@ index 78e0d4ab0..d8677159e 100644
  	};
  
  	struct ProgramD3D11
-@@ -268,6 +271,7 @@ namespace bgfx { namespace d3d11
- 		void destroy()
- 		{
- 			m_numPredefined = 0;
-+			m_hasSamplers = false;
- 			m_vsh = NULL;
- 			m_fsh = NULL;
- 		}
