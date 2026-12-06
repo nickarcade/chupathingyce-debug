@@ -798,6 +798,11 @@ static void render_window(
 	short rasterizer_target,
 	boolean has_mirror)
 {
+#ifdef HALO_XBOX_UWP
+	double uwp_perf_now(void);
+	void uwp_perf_scene_add(double seconds);
+	double uwp_scene_t0 = uwp_perf_now();
+#endif
 	struct rasterizer_window_begin_parameters parameters;
 	short rendered_cluster_index;
 	/* port: the pass [tuning]'s tuning.effects leaves out (render_tuning_update):
@@ -1108,6 +1113,9 @@ static void render_window(
 	rasterizer_window_end();
 	HALO_PERF_RENDER_PART(_halo_perf_render_setup);
 	profile_render_window_end();
+#ifdef HALO_XBOX_UWP
+	uwp_perf_scene_add(uwp_perf_now() - uwp_scene_t0);
+#endif
 
 	return;
 }

@@ -160,6 +160,8 @@ static void draw_hash_clear(DWORD count, CONST D3DRECT *rectangles, DWORD flags,
 	DWORD stencil);
 static uint64_t draw_hash_picture(const struct render_target_entry *back_buffer);
 static void draw_hash_present(const uint64_t *picture);
+#else
+#define draw_hash_enabled() 0
 #endif
 
 void d3d8_surface_initialize(D3DSurface *surface, D3DFORMAT format, unsigned long width, unsigned long height);

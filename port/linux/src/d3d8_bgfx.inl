@@ -5218,6 +5218,7 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 	unsigned long previous_use;
 	BOOL to_dynamic = FALSE;
 	unsigned long address[16], stride[16], stream, index, hash, generation = 0, watch_ser;
+	unsigned long max_stream = 0;
 	unsigned short provided = bg_vertex_provided(declaration);
 	unsigned short needed = (unsigned short)(inputs_used & ~provided);
 	struct bg_vertex_entry *entry;
@@ -5245,9 +5246,11 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 		if (address[stream] < PLATFORM_CONTIGUOUS_BASE ||
 			start + (stride[stream] ? stride[stream] * vertex_count : 64) > PLATFORM_CONTIGUOUS_SIZE)
 			return none;
+		if (stream > max_stream)
+			max_stream = stream;
 	}
 	hash = (unsigned long)(uintptr_t)declaration * 31 + vertex_count;
-	for (stream = 0; stream < 16; stream++)
+	for (stream = 0; stream <= max_stream; stream++)
 		hash = hash * 33 + address[stream];
 	hash = (hash ^ (hash >> 13) ^ (hash >> 23)) % BG_VERTEX_BUCKETS;
 	{
@@ -5323,7 +5326,7 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 	}
 	else
 	{
-		for (stream = 0; stream < 16; stream++)
+		for (stream = 0; stream <= max_stream; stream++)
 		{
 			if (address[stream])
 			{
@@ -5395,7 +5398,7 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 		return none;
 	/* protect first, so a write racing with the conversion is noticed */
 	generation = 0;
-	for (stream = 0; stream < 16; stream++)
+	for (stream = 0; stream <= max_stream; stream++)
 	{
 		if (address[stream])
 		{
@@ -6049,6 +6052,7 @@ draws through render_device.h, its draws must give the same rd_ hash as
 before it moved. The content is hashed as the game laid it out (the vertex
 bytes the draw reads, the textures' bytes), never by address or handle */
 
+#ifndef HALO_CONSOLE_NO_DRAW_HASH
 /* the kind of texture a stage samples, as the game bound it */
 static uint32_t bg_rd_texture_kind(int stage)
 {
@@ -6263,6 +6267,28 @@ static void bg_rd_hash_present(void)
 		(unsigned long long)bg_rd_frame.set);
 	draw_hash_frame_begin(&bg_rd_frame);
 }
+#endif
+
+#ifdef HALO_XBOX_UWP
+static double uwp_bg_draw_sum;
+static double uwp_tick_sum;
+static double uwp_scene_sum;
+
+double uwp_perf_now(void)
+{
+	return stats_seconds();
+}
+
+void uwp_perf_tick_add(double seconds)
+{
+	uwp_tick_sum += seconds;
+}
+
+void uwp_perf_scene_add(double seconds)
+{
+	uwp_scene_sum += seconds;
+}
+#endif
 
 static void bg_draw(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long first, unsigned long vertex_count,
 	const WORD *indices, unsigned long index_count, unsigned long rebase)
@@ -6289,6 +6315,9 @@ static void bg_draw(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long first, 
 		type <= D3DPT_POLYGON;
 	unsigned int plasma_mask;
 	int stage, flags = 0;
+#ifdef HALO_XBOX_UWP
+	double uwp_draw_t0 = stats_seconds();
+#endif
 
 	if (!vertex_count || !program || !declaration || !program->instructions)
 	{
@@ -6306,10 +6335,12 @@ static void bg_draw(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long first, 
 		draw_list_skip("skip list");
 		return;
 	}
+#ifndef HALO_CONSOLE_NO_DRAW_HASH
 	/* (as render_device.h has it, before anything here decides not to draw
 	it: debug.draw_hash's rd_ hash) */
 	if (draw_hash_enabled())
 		bg_rd_hash_draw(type, program, declaration, immediate, first, vertex_count, indices, index_count);
+#endif
 	/* (the mipmapped copies of the render targets it samples, made before
 	any of its state is set: they draw) */
 	if (bg.composites)
@@ -6604,6 +6635,9 @@ static void bg_draw(D3DPRIMITIVETYPE type, BOOL immediate, unsigned long first, 
 		bgfx_destroy_index_buffer(own_indices);
 	bg.view_used = TRUE;
 	bg.drawn++;
+#ifdef HALO_XBOX_UWP
+	uwp_bg_draw_sum += stats_seconds() - uwp_draw_t0;
+#endif
 }
 
 static void bg_draw_vertices(D3DPRIMITIVETYPE type, unsigned long start, unsigned long count)
@@ -6680,6 +6714,7 @@ static void bg_clear(DWORD count, const D3DRECT *rectangles, DWORD flags, D3DCOL
 	DWORD channels = flags & D3DCLEAR_TARGET;
 	BOOL has_depth, done;
 
+#ifndef HALO_CONSOLE_NO_DRAW_HASH
 	/* (as a pass's clear, into the rd_ draw hash: what is cleared, to what,
 	where, in which target) */
 	if (draw_hash_enabled())
@@ -6702,6 +6737,7 @@ static void bg_clear(DWORD count, const D3DRECT *rectangles, DWORD flags, D3DCOL
 		hash = draw_hash_floats(hash, &device.viewport.MaxZ, 1);
 		draw_hash_frame_add(&bg_rd_frame, draw_hash_finish(hash), 1);
 	}
+#endif
 	if (!bg_bind_targets(&has_depth))
 	{
 		draw_list_skip("no target");
@@ -9664,8 +9700,10 @@ static void bg_present(void)
 		}
 #endif
 		bg_frame_out();
+#ifndef HALO_CONSOLE_NO_DRAW_HASH
 		if (draw_hash_enabled())
 			bg_rd_hash_present();
+#endif
 #ifdef HALO_SHADER_PREP
 		if (bg.warm_reset_pending && bg.warm_frame != bg.frame)
 		{
@@ -9694,11 +9732,15 @@ static void bg_present(void)
 	bg_uniforms_reset_cache();
 #ifdef HALO_XBOX_UWP
 	{
+#ifndef HALO_CONSOLE_NO_WRITE_WATCH
 		extern void memory_watch_begin_frame(void);
+#endif
 		static double uwp_last_end, uwp_window_start, uwp_wait_sum, uwp_worst_dt;
-		static double uwp_rsub_sum, uwp_pres_sum, uwp_wrend_sum, uwp_gpu_sum;
-		static unsigned long uwp_frames, uwp_drawn_base;
+		static double uwp_rsub_sum, uwp_pres_sum, uwp_wrend_sum;
+		static unsigned long uwp_frames, uwp_drawn_base, uwp_ovf_base;
+#ifndef HALO_CONSOLE_NO_WRITE_WATCH
 		memory_watch_begin_frame();
+#endif
 		if (uwp_last_end > 0.0)
 		{
 			const bgfx_stats_t *st = bgfx_get_stats();
@@ -9716,26 +9758,34 @@ static void bg_present(void)
 				if (st->waitRender > 0)
 					uwp_wrend_sum += (double)st->waitRender * to_ms;
 			}
-			if (st && st->gpuTimerFreq > 1 && st->gpuTimeEnd > st->gpuTimeBegin)
-			{
-				uwp_gpu_sum += ((double)(st->gpuTimeEnd - st->gpuTimeBegin) * 1000.0) / (double)st->gpuTimerFreq;
-			}
 			uwp_frames++;
 			if (uwp_frames >= 180 || (frame_end - uwp_window_start) >= 5.0)
 			{
 				double elapsed = frame_end - uwp_window_start;
 				unsigned long draws_delta = bg.drawn >= uwp_drawn_base ? bg.drawn - uwp_drawn_base : bg.drawn;
+				unsigned long ovf_delta = bg.stat_overflow >= uwp_ovf_base ? bg.stat_overflow - uwp_ovf_base : bg.stat_overflow;
 				if (elapsed > 0.0 && uwp_frames > 0)
 				{
-					platform_log("uwp-perf: %.1f fps (%lu frames in %.2fs, avg=%.1fms worst=%.1fms bgfx_wait=%.1fms rsub=%.1fms pres=%.1fms wrend=%.1fms gpu=%.1fms) draws/f=%.0f vb=%u dyn=%u kept=%lu",
+					double avg_ms = (elapsed * 1000.0) / (double)uwp_frames;
+					double wait_ms = (uwp_wait_sum * 1000.0) / (double)uwp_frames;
+					double draw_ms = (uwp_bg_draw_sum * 1000.0) / (double)uwp_frames;
+					double tick_ms = (uwp_tick_sum * 1000.0) / (double)uwp_frames;
+					double scene_total_ms = (uwp_scene_sum * 1000.0) / (double)uwp_frames;
+					double scene_ms = scene_total_ms - draw_ms;
+					double other_ms = avg_ms - wait_ms - tick_ms - (scene_total_ms > draw_ms ? scene_total_ms : draw_ms);
+					if (scene_ms < 0.0)
+						scene_ms = 0.0;
+					if (other_ms < 0.0)
+						other_ms = 0.0;
+					platform_log("uwp-perf: %.1f fps (%lu frames in %.2fs, avg=%.1fms worst=%.1fms tick=%.1fms scene=%.1fms draw=%.1fms other=%.1fms bgfx_wait=%.1fms rsub=%.1fms pres=%.1fms wrend=%.1fms) draws/f=%.0f ovf=%lu vb=%u dyn=%u kept=%lu",
 						(double)uwp_frames / elapsed, uwp_frames, elapsed,
-						(elapsed * 1000.0) / (double)uwp_frames, uwp_worst_dt * 1000.0,
-						(uwp_wait_sum * 1000.0) / (double)uwp_frames,
+						avg_ms, uwp_worst_dt * 1000.0,
+						tick_ms, scene_ms, draw_ms, other_ms, wait_ms,
 						uwp_rsub_sum / (double)uwp_frames,
 						uwp_pres_sum / (double)uwp_frames,
 						uwp_wrend_sum / (double)uwp_frames,
-						uwp_gpu_sum / (double)uwp_frames,
 						(double)draws_delta / (double)uwp_frames,
+						ovf_delta,
 						st ? (unsigned)st->numVertexBuffers : 0u,
 						st ? (unsigned)st->numDynamicVertexBuffers : 0u,
 						bg.vertex_kept);
@@ -9743,18 +9793,25 @@ static void bg_present(void)
 				uwp_window_start = frame_end;
 				uwp_frames = 0;
 				uwp_wait_sum = 0.0;
+				uwp_bg_draw_sum = 0.0;
+				uwp_tick_sum = 0.0;
+				uwp_scene_sum = 0.0;
 				uwp_rsub_sum = 0.0;
 				uwp_pres_sum = 0.0;
 				uwp_wrend_sum = 0.0;
-				uwp_gpu_sum = 0.0;
 				uwp_worst_dt = 0.0;
 				uwp_drawn_base = bg.drawn;
+				uwp_ovf_base = bg.stat_overflow;
 			}
 		}
 		else
 		{
 			uwp_window_start = frame_end;
 			uwp_drawn_base = bg.drawn;
+			uwp_ovf_base = bg.stat_overflow;
+			uwp_bg_draw_sum = 0.0;
+			uwp_tick_sum = 0.0;
+			uwp_scene_sum = 0.0;
 		}
 		uwp_last_end = frame_end;
 	}
@@ -10356,8 +10413,8 @@ static BOOL bg_start(bgfx_renderer_type_t type, int width, int height)
 	/* (only the renderer asked for: the shaders here are only its) */
 	init.fallback = false;
 #ifdef HALO_XBOX_UWP
-	init.limits.maxTransientVbSize = 8u << 20;
-	init.limits.maxTransientIbSize = 2u << 20;
+	init.limits.maxTransientVbSize = 24u << 20;
+	init.limits.maxTransientIbSize = 4u << 20;
 #else
 	init.limits.maxTransientVbSize = 64u << 20;
 	init.limits.maxTransientIbSize = 8u << 20;
