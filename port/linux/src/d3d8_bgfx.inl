@@ -9696,33 +9696,57 @@ static void bg_present(void)
 	{
 		extern void memory_watch_begin_frame(void);
 		static double uwp_last_end, uwp_window_start, uwp_wait_sum, uwp_worst_dt;
+		static double uwp_rsub_sum, uwp_pres_sum, uwp_wrend_sum, uwp_gpu_sum;
 		static unsigned long uwp_frames, uwp_drawn_base;
 		memory_watch_begin_frame();
 		if (uwp_last_end > 0.0)
 		{
+			const bgfx_stats_t *st = bgfx_get_stats();
 			double dt = frame_end - uwp_last_end;
 			if (dt > uwp_worst_dt)
 				uwp_worst_dt = dt;
 			uwp_wait_sum += (frame_end - frame_start);
+			if (st && st->cpuTimerFreq > 0)
+			{
+				double to_ms = 1000.0 / (double)st->cpuTimerFreq;
+				if (st->cpuTimeEnd > st->cpuTimeBegin)
+					uwp_rsub_sum += (double)(st->cpuTimeEnd - st->cpuTimeBegin) * to_ms;
+				if (st->latencyPresent > 0)
+					uwp_pres_sum += (double)st->latencyPresent * to_ms;
+				if (st->waitRender > 0)
+					uwp_wrend_sum += (double)st->waitRender * to_ms;
+			}
+			if (st && st->gpuTimerFreq > 1 && st->gpuTimeEnd > st->gpuTimeBegin)
+			{
+				uwp_gpu_sum += ((double)(st->gpuTimeEnd - st->gpuTimeBegin) * 1000.0) / (double)st->gpuTimerFreq;
+			}
 			uwp_frames++;
 			if (uwp_frames >= 180 || (frame_end - uwp_window_start) >= 5.0)
 			{
 				double elapsed = frame_end - uwp_window_start;
-				const bgfx_stats_t *st = bgfx_get_stats();
 				unsigned long draws_delta = bg.drawn >= uwp_drawn_base ? bg.drawn - uwp_drawn_base : bg.drawn;
 				if (elapsed > 0.0 && uwp_frames > 0)
 				{
-					platform_log("uwp-perf: %.1f fps (%lu frames in %.2fs, avg=%.1fms worst=%.1fms bgfx_wait=%.1fms) draws/f=%.0f vb=%u dyn=%u kept=%lu",
+					platform_log("uwp-perf: %.1f fps (%lu frames in %.2fs, avg=%.1fms worst=%.1fms bgfx_wait=%.1fms rsub=%.1fms pres=%.1fms wrend=%.1fms gpu=%.1fms) draws/f=%.0f vb=%u dyn=%u kept=%lu",
 						(double)uwp_frames / elapsed, uwp_frames, elapsed,
 						(elapsed * 1000.0) / (double)uwp_frames, uwp_worst_dt * 1000.0,
 						(uwp_wait_sum * 1000.0) / (double)uwp_frames,
+						uwp_rsub_sum / (double)uwp_frames,
+						uwp_pres_sum / (double)uwp_frames,
+						uwp_wrend_sum / (double)uwp_frames,
+						uwp_gpu_sum / (double)uwp_frames,
 						(double)draws_delta / (double)uwp_frames,
-						(unsigned)st->numVertexBuffers, (unsigned)st->numDynamicVertexBuffers,
+						st ? (unsigned)st->numVertexBuffers : 0u,
+						st ? (unsigned)st->numDynamicVertexBuffers : 0u,
 						bg.vertex_kept);
 				}
 				uwp_window_start = frame_end;
 				uwp_frames = 0;
 				uwp_wait_sum = 0.0;
+				uwp_rsub_sum = 0.0;
+				uwp_pres_sum = 0.0;
+				uwp_wrend_sum = 0.0;
+				uwp_gpu_sum = 0.0;
 				uwp_worst_dt = 0.0;
 				uwp_drawn_base = bg.drawn;
 			}
@@ -10332,8 +10356,8 @@ static BOOL bg_start(bgfx_renderer_type_t type, int width, int height)
 	/* (only the renderer asked for: the shaders here are only its) */
 	init.fallback = false;
 #ifdef HALO_XBOX_UWP
-	init.limits.maxTransientVbSize = 96u << 20;
-	init.limits.maxTransientIbSize = 12u << 20;
+	init.limits.maxTransientVbSize = 8u << 20;
+	init.limits.maxTransientIbSize = 2u << 20;
 #else
 	init.limits.maxTransientVbSize = 64u << 20;
 	init.limits.maxTransientIbSize = 8u << 20;
