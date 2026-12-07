@@ -215,7 +215,10 @@ def bgfx_build(n: Writer, target: BgfxTarget) -> List[Path]:
     common = " ".join([
         # (line tables only: a crash's calls are named, and the executable,
         # which keeps its debug information, stays near its size)
-        *target.target_flags, *(["-O3", "-fomit-frame-pointer"] if target.platform == "windows_uwp" else ["-O2"]), "-gline-tables-only", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-w",
+        *target.target_flags,
+        *(["-O3", "-fomit-frame-pointer", "-mno-vzeroupper", "-ffunction-sections", "-fdata-sections", "-fno-math-errno", "-fno-trapping-math"]
+          if target.platform == "windows_uwp" else ["-O2"]),
+        "-gline-tables-only", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-w",
         *platform_flags,
         "-DBX_CONFIG_DEBUG=0", f"-I{bx / 'include'}", *([f"-I{bx / 'include/compat' / compat}"] if compat else []), f"-I{bx / '3rdparty'}",
         f"-I{bimg / 'include'}", f"-I{bimg / '3rdparty/astc-encoder/include'}",
