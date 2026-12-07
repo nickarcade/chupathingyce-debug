@@ -5411,7 +5411,7 @@ static BOOL bg_vertex_entry_unused(const struct bg_vertex_entry *entry)
 	if (bg_vertex_entry_kept(entry))
 	{
 #ifdef HALO_XBOX_UWP
-		double unused_limit = bg.vertex_cache_bytes > (320UL << 20) ? 10.0 : BG_VERTEX_UNUSED_SECONDS;
+		double unused_limit = bg.vertex_cache_bytes > (320UL << 20) ? 20.0 : BG_VERTEX_UNUSED_SECONDS;
 		return bg.vertex_now - entry->used_seconds > unused_limit;
 #else
 		return bg.vertex_now - entry->used_seconds > BG_VERTEX_UNUSED_SECONDS;
@@ -5833,8 +5833,8 @@ static bgfx_vertex_buffer_handle_t bg_vertex_cache_get(const struct vertex_shade
 				whole_verts = s_verts;
 		}
 		if (has_stream && all_static && whole_verts >= BG_VERTEX_MIN_CACHE_VERTICES &&
-			whole_verts <= 8192UL && first + vertex_count <= whole_verts &&
-			whole_verts * BG_VERTEX_BYTES <= (2UL << 20) &&
+			whole_verts <= 16384UL && first + vertex_count <= whole_verts &&
+			whole_verts * BG_VERTEX_BYTES <= (4UL << 20) &&
 			bg.vertex_cache_bytes < (384UL << 20))
 		{
 			cache_first = 0;
@@ -10002,6 +10002,19 @@ extern struct bgfx_mtl_stats_t bgfx_mtl_stats;
 /* the GPU bgfx draws with, as its renderer names it (the bgfx patch,
 tools/bgfx-patches) */
 extern char bgfx_gpu_name[256];
+#ifdef HALO_XBOX_UWP
+struct bgfx_uwp_render_stats_t
+{
+	int64_t flip_ticks;
+	int64_t cmd_pre_ticks;
+	int64_t submit_ticks;
+	int64_t cmd_post_ticks;
+	int64_t freq;
+	uint32_t pre_bytes;
+	uint32_t post_bytes;
+};
+extern struct bgfx_uwp_render_stats_t bgfx_uwp_render_stats;
+#endif
 /* whether bgfx's Vulkan renderer times each frame on the GPU (the bgfx patch
 0004): only for debug.gpu_stats, which logs it. NVIDIA's driver crashed in
 the frame's first timestamp on Windows (game issue #939), and nothing else
@@ -10680,6 +10693,14 @@ static void bg_present(void)
 		static double uwp_last_end, uwp_window_start, uwp_wait_sum, uwp_worst_dt;
 		static double uwp_rsub_sum, uwp_pres_sum, uwp_wrend_sum;
 		static unsigned long uwp_frames, uwp_drawn_base, uwp_ovf_base;
+		static double uwp_prev_tick, uwp_prev_scene, uwp_prev_draw, uwp_prev_evt;
+		static double uwp_prev_swap, uwp_prev_ui, uwp_prev_inp, uwp_prev_blit, uwp_prev_trim;
+		static unsigned long uwp_prev_vb_made, uwp_prev_vb_drop, uwp_prev_vb_upd;
+		static double uwp_w_tick, uwp_w_scene, uwp_w_draw, uwp_w_other, uwp_w_wait;
+		static double uwp_w_rsub, uwp_w_pres, uwp_w_wrend;
+		static double uwp_w_flip, uwp_w_cpre, uwp_w_cpost;
+		static double uwp_w_swap, uwp_w_ui, uwp_w_inp, uwp_w_evt, uwp_w_blit, uwp_w_trim;
+		static unsigned long uwp_w_pre_b, uwp_w_post_b, uwp_w_vb_made, uwp_w_vb_drop, uwp_w_vb_upd;
 #ifndef HALO_CONSOLE_NO_WRITE_WATCH
 		memory_watch_begin_frame();
 #endif
@@ -10687,19 +10708,74 @@ static void bg_present(void)
 		{
 			const bgfx_stats_t *st = bgfx_get_stats();
 			double dt = frame_end - uwp_last_end;
-			if (dt > uwp_worst_dt)
-				uwp_worst_dt = dt;
+			double f_wait_ms = (frame_end - frame_start) * 1000.0;
+			double f_rsub_ms = 0.0, f_pres_ms = 0.0, f_wrend_ms = 0.0;
 			uwp_wait_sum += (frame_end - frame_start);
 			if (st && st->cpuTimerFreq > 0)
 			{
 				double to_ms = 1000.0 / (double)st->cpuTimerFreq;
 				if (st->cpuTimeEnd > st->cpuTimeBegin)
-					uwp_rsub_sum += (double)(st->cpuTimeEnd - st->cpuTimeBegin) * to_ms;
+				{
+					f_rsub_ms = (double)(st->cpuTimeEnd - st->cpuTimeBegin) * to_ms;
+					uwp_rsub_sum += f_rsub_ms;
+				}
 				if (st->latencyPresent > 0)
-					uwp_pres_sum += (double)st->latencyPresent * to_ms;
+				{
+					f_pres_ms = (double)st->latencyPresent * to_ms;
+					uwp_pres_sum += f_pres_ms;
+				}
 				if (st->waitRender > 0)
-					uwp_wrend_sum += (double)st->waitRender * to_ms;
+				{
+					f_wrend_ms = (double)st->waitRender * to_ms;
+					uwp_wrend_sum += f_wrend_ms;
+				}
 			}
+			if (dt > uwp_worst_dt)
+			{
+				double f_tick = (uwp_tick_sum - uwp_prev_tick) * 1000.0;
+				double f_scene_tot = (uwp_scene_sum - uwp_prev_scene) * 1000.0;
+				double f_draw = (uwp_bg_draw_sum - uwp_prev_draw) * 1000.0;
+				double f_scene = f_scene_tot > f_draw ? f_scene_tot - f_draw : 0.0;
+				double f_other = dt * 1000.0 - f_wait_ms - f_tick - (f_scene_tot > f_draw ? f_scene_tot : f_draw);
+				struct bgfx_uwp_render_stats_t rs = bgfx_uwp_render_stats;
+				double r_to_ms = rs.freq > 0 ? 1000.0 / (double)rs.freq : 0.0;
+
+				uwp_worst_dt = dt;
+				uwp_w_tick = f_tick;
+				uwp_w_scene = f_scene;
+				uwp_w_draw = f_draw;
+				uwp_w_other = f_other > 0.0 ? f_other : 0.0;
+				uwp_w_wait = f_wait_ms;
+				uwp_w_rsub = f_rsub_ms;
+				uwp_w_pres = f_pres_ms;
+				uwp_w_wrend = f_wrend_ms;
+				uwp_w_flip = rs.flip_ticks > 0 ? (double)rs.flip_ticks * r_to_ms : 0.0;
+				uwp_w_cpre = rs.cmd_pre_ticks > 0 ? (double)rs.cmd_pre_ticks * r_to_ms : 0.0;
+				uwp_w_cpost = rs.cmd_post_ticks > 0 ? (double)rs.cmd_post_ticks * r_to_ms : 0.0;
+				uwp_w_pre_b = rs.pre_bytes;
+				uwp_w_post_b = rs.post_bytes;
+				uwp_w_swap = (uwp_swap_sum - uwp_prev_swap) * 1000.0;
+				uwp_w_ui = (uwp_ui_sum - uwp_prev_ui) * 1000.0;
+				uwp_w_inp = (uwp_inp_sum - uwp_prev_inp) * 1000.0;
+				uwp_w_evt = (uwp_events_sum - uwp_prev_evt) * 1000.0;
+				uwp_w_blit = (uwp_blit_sum - uwp_prev_blit) * 1000.0;
+				uwp_w_trim = (uwp_trim_sum - uwp_prev_trim) * 1000.0;
+				uwp_w_vb_made = bg_vertex_map.made >= uwp_prev_vb_made ? bg_vertex_map.made - uwp_prev_vb_made : bg_vertex_map.made;
+				uwp_w_vb_drop = bg_vertex_map.dropped >= uwp_prev_vb_drop ? bg_vertex_map.dropped - uwp_prev_vb_drop : bg_vertex_map.dropped;
+				uwp_w_vb_upd = bg_vertex_map.updated >= uwp_prev_vb_upd ? bg_vertex_map.updated - uwp_prev_vb_upd : bg_vertex_map.updated;
+			}
+			uwp_prev_tick = uwp_tick_sum;
+			uwp_prev_scene = uwp_scene_sum;
+			uwp_prev_draw = uwp_bg_draw_sum;
+			uwp_prev_evt = uwp_events_sum;
+			uwp_prev_swap = uwp_swap_sum;
+			uwp_prev_ui = uwp_ui_sum;
+			uwp_prev_inp = uwp_inp_sum;
+			uwp_prev_blit = uwp_blit_sum;
+			uwp_prev_trim = uwp_trim_sum;
+			uwp_prev_vb_made = bg_vertex_map.made;
+			uwp_prev_vb_drop = bg_vertex_map.dropped;
+			uwp_prev_vb_upd = bg_vertex_map.updated;
 			uwp_frames++;
 			if (uwp_frames >= 180 || (frame_end - uwp_window_start) >= 5.0)
 			{
@@ -10750,6 +10826,16 @@ static void bg_present(void)
 						(uwp_swap_sum * 1000.0) / (double)uwp_frames,
 						(uwp_blit_sum * 1000.0) / (double)uwp_frames,
 						(uwp_trim_sum * 1000.0) / (double)uwp_frames);
+					if (uwp_worst_dt >= 0.100)
+					{
+						platform_log("uwp-perf-worst: dt=%.1fms (tick=%.1fms scene=%.1fms draw=%.1fms other=%.1fms wait=%.1fms | rsub=%.1fms pres=%.1fms wrend=%.1fms flip=%.1fms cpre=%.1fms(%luB) cpost=%.1fms(%luB) | swap=%.1fms ui=%.1fms inp=%.1fms evt=%.1fms blit=%.1fms trim=%.1fms) vb=+%lu/-%lu/~%lu",
+							uwp_worst_dt * 1000.0,
+							uwp_w_tick, uwp_w_scene, uwp_w_draw, uwp_w_other, uwp_w_wait,
+							uwp_w_rsub, uwp_w_pres, uwp_w_wrend,
+							uwp_w_flip, uwp_w_cpre, uwp_w_pre_b, uwp_w_cpost, uwp_w_post_b,
+							uwp_w_swap, uwp_w_ui, uwp_w_inp, uwp_w_evt, uwp_w_blit, uwp_w_trim,
+							uwp_w_vb_made, uwp_w_vb_drop, uwp_w_vb_upd);
+					}
 				}
 				uwp_window_start = frame_end;
 				uwp_frames = 0;
@@ -10778,6 +10864,15 @@ static void bg_present(void)
 				uwp_pres_sum = 0.0;
 				uwp_wrend_sum = 0.0;
 				uwp_worst_dt = 0.0;
+				uwp_prev_tick = 0.0;
+				uwp_prev_scene = 0.0;
+				uwp_prev_draw = 0.0;
+				uwp_prev_evt = 0.0;
+				uwp_prev_swap = 0.0;
+				uwp_prev_ui = 0.0;
+				uwp_prev_inp = 0.0;
+				uwp_prev_blit = 0.0;
+				uwp_prev_trim = 0.0;
 				uwp_drawn_base = bg.drawn;
 				uwp_ovf_base = bg.stat_overflow;
 			}
@@ -10807,6 +10902,19 @@ static void bg_present(void)
 			uwp_rfrm_sum = 0.0;
 			uwp_swap_sum = 0.0;
 			uwp_batched_draws = 0;
+			uwp_worst_dt = 0.0;
+			uwp_prev_tick = 0.0;
+			uwp_prev_scene = 0.0;
+			uwp_prev_draw = 0.0;
+			uwp_prev_evt = 0.0;
+			uwp_prev_swap = 0.0;
+			uwp_prev_ui = 0.0;
+			uwp_prev_inp = 0.0;
+			uwp_prev_blit = 0.0;
+			uwp_prev_trim = 0.0;
+			uwp_prev_vb_made = bg_vertex_map.made;
+			uwp_prev_vb_drop = bg_vertex_map.dropped;
+			uwp_prev_vb_upd = bg_vertex_map.updated;
 		}
 		uwp_last_end = frame_end;
 	}

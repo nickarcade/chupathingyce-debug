@@ -286,6 +286,8 @@ static struct profile_section render_object_shadows_section =
 #ifdef HALO_XBOX_UWP
 static long uwp_cached_lod_object = NONE;
 static real uwp_cached_lod_pixels = 0.0f;
+static short uwp_shadows_unit_drawn;
+static short uwp_shadows_other_drawn;
 #endif
 
 struct data_array *cached_object_render_states;
@@ -423,6 +425,10 @@ void render_object_shadows(
 	if (render_shadows)
 	{
 		struct object_render_data data;
+#ifdef HALO_XBOX_UWP
+		uwp_shadows_unit_drawn = 0;
+		uwp_shadows_other_drawn = 0;
+#endif
 
 		rasterizer_environment_shadows_begin();
 
@@ -1263,6 +1269,14 @@ static void render_object(
 			is prepared, and a shadow fades in from the new size as the Xbox's
 			does from its own */
 			real shadow_pixels = render_tuning_shadow_pixels();
+#ifdef HALO_XBOX_UWP
+			boolean uwp_is_unit = TEST_FLAG(_object_mask_unit, object->object.type);
+			real uwp_min_shadow_pixels = uwp_is_unit ? 48.0f : 80.0f;
+			if (shadow_pixels < uwp_min_shadow_pixels)
+				shadow_pixels = uwp_min_shadow_pixels;
+			if ((uwp_is_unit && uwp_shadows_unit_drawn >= 16) || (!uwp_is_unit && uwp_shadows_other_drawn >= 8))
+				return;
+#endif
 
 			level_of_detail_pixels = object_get_level_of_detail_pixels(data->object_index);
 #ifdef HALO_XBOX_UWP
@@ -1296,6 +1310,12 @@ static void render_object(
 
 				if (render_object_shadow_begin(data, darkness_fraction * size_fraction))
 				{
+#ifdef HALO_XBOX_UWP
+					if (uwp_is_unit)
+						uwp_shadows_unit_drawn++;
+					else
+						uwp_shadows_other_drawn++;
+#endif
 					render_object_list(data, NULL, data->object_index);
 					render_object_shadow_end(data);
 				}

@@ -497,6 +497,9 @@ void render_particles(
 		if (rendered_particle_count > 0)
 		{
 			short group_count = 0;
+#ifdef HALO_XBOX_UWP
+			short uwp_total_particles = rendered_particle_count;
+#endif
 
 			rendered_particles_sort(rendered_particles, rendered_particle_count);
 
@@ -564,6 +567,10 @@ void render_particles(
 				rendered_particle = rendered_particles;
 				cut_budget = MAX(0, MIN(rasterizer_transparent_geometry_free_group_count(),
 					rasterizer_dynamic_vertex_buffer_free_count()) - whole_group_count) / 4;
+#ifdef HALO_XBOX_UWP
+				if (uwp_total_particles > 384)
+					cut_budget = 0;
+#endif
 
 				for (group_index = 0; group_index < group_count; group_index++)
 				{
@@ -650,7 +657,16 @@ void render_particles(
 										&position,
 										radius);
 
-								if (diameter > definition->lod_cutoff)
+								real lod_cutoff = definition->lod_cutoff;
+#ifdef HALO_XBOX_UWP
+								if (!rendered_particle->attached_to_first_person_weapon && particle->object_index == NONE)
+								{
+									real uwp_cutoff = uwp_total_particles > 768 ? 4.0f : (uwp_total_particles > 512 ? 2.5f : 0.0f);
+									if (uwp_cutoff > lod_cutoff)
+										lod_cutoff = uwp_cutoff;
+								}
+#endif
+								if (diameter > lod_cutoff)
 								{
 									real fade;
 									real scale;

@@ -1,0 +1,92 @@
+diff --git a/src/bgfx.cpp b/src/bgfx.cpp
+index 58d4391fc..e4bd900c7 100644
+--- a/src/bgfx.cpp
++++ b/src/bgfx.cpp
+@@ -39,6 +39,20 @@ BX_ERROR_RESULT(BGFX_ERROR_VIDEO_CODEC_VALIDATION,  BX_MAKEFOURCC('b', 'g', 0, 4
+ extern "C" char bgfx_gpu_name[256];
+ char bgfx_gpu_name[256];
+ 
++// Render-thread flip and command-buffer timing for UWP worst-frame diagnostics.
++struct bgfx_uwp_render_stats_t
++{
++	int64_t flip_ticks;
++	int64_t cmd_pre_ticks;
++	int64_t submit_ticks;
++	int64_t cmd_post_ticks;
++	int64_t freq;
++	uint32_t pre_bytes;
++	uint32_t post_bytes;
++};
++extern "C" bgfx_uwp_render_stats_t bgfx_uwp_render_stats;
++bgfx_uwp_render_stats_t bgfx_uwp_render_stats;
++
+ // Whether the Vulkan renderer times each frame on the GPU, set by the
+ // application before bgfx::init (it declares the same variable). Off, it
+ // writes no timestamps: NVIDIA's driver crashed in the frame's first one.
+@@ -3476,22 +3490,33 @@ namespace bgfx
+ 		NSAutoreleasePoolScope pool;
+ #endif // BX_PLATFORM_OSX || BX_PLATFORM_IOS || BX_PLATFORM_VISIONOS
+ 
++		static int64_t s_prevFlipTicks = 0;
++		int64_t flipTicks = s_prevFlipTicks;
++		s_prevFlipTicks = 0;
++
+ 		if (!m_flipAfterRender)
+ 		{
+ 			if (!m_flushPrevFrame)
+ 			{
+ 				BGFX_PROFILER_SCOPE("bgfx/flip", kColorSubmit);
++				const int64_t flipStart = bx::getHPCounter();
+ 				flip();
++				flipTicks = bx::getHPCounter() - flipStart;
+ 			}
+ 		}
+ 
+ 		if (apiSemWait(_msecs) )
+ 		{
++			const uint32_t preBytes = m_render->m_cmdPre.m_size;
++			const uint32_t postBytes = m_render->m_cmdPost.m_size;
++			const int64_t preStart = bx::getHPCounter();
+ 			{
+ 				BGFX_PROFILER_SCOPE("bgfx/Exec commands pre", kColorResource);
+ 				rendererExecCommands(m_render->m_cmdPre);
+ 			}
++			const int64_t preTicks = bx::getHPCounter() - preStart;
+ 
++			const int64_t submitStart = bx::getHPCounter();
+ 			if (m_rendererInitialized)
+ 			{
+ 				const uint64_t latencyFrameId = m_render->m_latencyFrameId;
+@@ -3522,11 +3547,22 @@ namespace bgfx
+ 					}
+ 				}
+ 			}
++			const int64_t submitTicks = bx::getHPCounter() - submitStart;
+ 
++			const int64_t postStart = bx::getHPCounter();
+ 			{
+ 				BGFX_PROFILER_SCOPE("bgfx/Exec commands post", kColorResource);
+ 				rendererExecCommands(m_render->m_cmdPost);
+ 			}
++			const int64_t postTicks = bx::getHPCounter() - postStart;
++
++			bgfx_uwp_render_stats.flip_ticks     = flipTicks;
++			bgfx_uwp_render_stats.cmd_pre_ticks  = preTicks;
++			bgfx_uwp_render_stats.submit_ticks   = submitTicks;
++			bgfx_uwp_render_stats.cmd_post_ticks = postTicks;
++			bgfx_uwp_render_stats.freq           = bx::getHPFrequency();
++			bgfx_uwp_render_stats.pre_bytes      = preBytes;
++			bgfx_uwp_render_stats.post_bytes     = postBytes;
+ 
+ 			m_flipAfterRender = 0 != (m_render->m_reset & BGFX_RESET_FLIP_AFTER_RENDER);
+ 			m_flushPrevFrame  = m_render->m_flush;
+@@ -3538,7 +3574,9 @@ namespace bgfx
+ 				if (!m_flushPrevFrame)
+ 				{
+ 					BGFX_PROFILER_SCOPE("bgfx/flip", kColorSubmit);
++					const int64_t flipStart = bx::getHPCounter();
+ 					flip();
++					s_prevFlipTicks = bx::getHPCounter() - flipStart;
+ 				}
+ 			}
+ 		}
