@@ -627,3 +627,6 @@ index 5fd3b3b..3b7b299 100644
  
  		const uint64_t f0 = BGFX_STATE_BLEND_FACTOR;
  		const uint64_t f1 = BGFX_STATE_BLEND_INV_FACTOR;
+-- 
+2.47.0
+
