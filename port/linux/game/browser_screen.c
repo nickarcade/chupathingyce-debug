@@ -107,6 +107,7 @@ the right button is B.
 #include "delta.h"
 #include "halo_port_limits.h"
 #include "halo_join_reasons.h"
+#include "game_assets.h"
 #include "network_rules.h"
 #include "../src/browser_ping.h"
 #include "../src/campaign_levels.h"
@@ -877,10 +878,10 @@ static char const *workshop_why_sentence(
 	switch (workshop_why_kind(why))
 	{
 	case _workshop_why_not_owned:
-		return "This Steam account doesn't own Halo: The Master Chief Collection, which Workshop maps need. "
+		return "This Steam account doesn't own Halo: The Master Chief Collection. "
 			"The Delta Guide's Workshop has the store link.";
 	case _workshop_why_not_linked:
-		return "Link Steam first: the Delta Guide's Workshop shows a code to scan with the Steam app.";
+		return "Link Steam in the Delta Guide's Workshop.";
 	default:
 		return why && why[0] ? why : "Steam didn't answer.";
 	}
@@ -1243,7 +1244,7 @@ static void offer_given_up(
 	{
 		char file[BROWSER_MAP_LENGTH + 16];
 
-		snprintf(file, sizeof(file), "maps_ce/%s.map", browser_screen.offer_display);
+		snprintf(file, sizeof(file), GAME_ASSETS_SHOWN_CE "/%s.map", browser_screen.offer_display);
 		snprintf(text, sizeof(text), JOIN_REASON_MAP_MISSING, file);
 		set_status(text);
 	}
@@ -2378,12 +2379,12 @@ static char const *ce_map_blocker(
 				;
 			/* (A gets it through the player's Steam: offer_workshop_item) */
 			if (mcc_workshop_offerable(game))
-				snprintf(text, (size_t)size, "Not installed: JOIN gets it from the Steam Workshop.");
+				snprintf(text, (size_t)size, "Not installed. JOIN gets it from the Steam Workshop.");
 			else if (digits && index == digits && digits < 24)
 				snprintf(text, (size_t)size, "Missing: Steam Workshop item %.*s", (int)digits, package);
 			else
 			{
-				snprintf(path, sizeof(path), "maps_mcc/%s.map", package);
+				snprintf(path, sizeof(path), GAME_ASSETS_SHOWN_MCC "/%s.map", package);
 				snprintf(text, (size_t)size, JOIN_REASON_MAP_MISSING, path);
 			}
 			return text;
@@ -2403,13 +2404,14 @@ static char const *ce_map_blocker(
 			snprintf(path, sizeof(path), "%s/%s.map", map_family_folder(family), display);
 			snprintf(text, (size_t)size, JOIN_REASON_MAP_DOWNLOAD, path);
 		}
-		/* (a pack's map: its pack's folder, maps_<pack>) */
+		/* (a pack's map: its pack's folder, assets_halo/<pack>) */
 		else if (family == _map_family_pack)
 		{
-			char pack[MAP_PACK_ID_LENGTH + 1], path[MAP_PACK_ID_LENGTH + BROWSER_MAP_LENGTH + 16];
+			char pack[MAP_PACK_ID_LENGTH + 1], path[GAME_ASSETS_NAME_LENGTH + BROWSER_MAP_LENGTH + 16];
+			char folder[GAME_ASSETS_NAME_LENGTH + 1];
 
 			map_family_pack_id(game->map, pack, sizeof(pack));
-			snprintf(path, sizeof(path), "maps_%s/%s.map", pack, file);
+			snprintf(path, sizeof(path), "%s/%s.map", game_assets_pack_shown(pack, folder, sizeof(folder)), file);
 			snprintf(text, (size_t)size, JOIN_REASON_MAP_MISSING, path);
 		}
 		else
@@ -4622,8 +4624,6 @@ static void draw_playlist_offer(
 		snprintf(text, sizeof(text), "File %d of %d, %.1f of %.1f MB", status->done + 1 > status->total ? status->total :
 			status->done + 1, status->total, status->received / 1048576.0, status->current_total / 1048576.0);
 		ui_overlay_text(UI_FONT_MENU, 10.0f, center, CONNECT_Y + 150, UI_ALIGN_CENTER, COLOR_TEXT, text);
-		ui_overlay_text(UI_FONT_MENU_SMALL, 9.5f, center, CONNECT_Y + 176, UI_ALIGN_CENTER, COLOR_DIM,
-			"Each file is checked against Chupathingy's signed list.");
 		dialog_prompt(UI_BUTTON_B, "=CANCEL");
 		break;
 	}

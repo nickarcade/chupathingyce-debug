@@ -68,6 +68,8 @@ types only) */
 #include "server_config.h"
 #include "server_moderation.h"
 #include "../../port/linux/src/server_names.h"
+#include "../../port/linux/game/content_map_header.h"
+#include "../../port/linux/game/game_assets.h"
 #include "host_evidence.h"
 /* (the Steam link and Workshop downloads: plain types) */
 #include "../../port/linux/src/steam_client_bridge.h"
@@ -753,15 +755,15 @@ static boolean file_is_multiplayer_map(
 {
 	unsigned char header[0x64];
 	FILE *file = fopen(path, "rb");
+	struct content_map_info map;
 	boolean multiplayer = FALSE;
 
 	if (!file)
 		return FALSE;
 	if (fread(header, 1, sizeof(header), file) == sizeof(header))
 	{
-		/* ('head', and the type at 0x60: 1, multiplayer) */
-		multiplayer = header[0] == 'd' && header[1] == 'a' && header[2] == 'e' && header[3] == 'h' &&
-			header[0x60] == 1 && header[0x61] == 0;
+		multiplayer = content_map_probe(header, sizeof(header), &map) &&
+			map.type == CONTENT_MAP_TYPE_MULTIPLAYER;
 	}
 	fclose(file);
 	return multiplayer;
@@ -795,7 +797,7 @@ boolean server_map_playable(
 		index = mcc_maps_find(map);
 		if (index == NONE)
 		{
-			command_output_printf(output, "no MCC map %s in maps_mcc\n", map);
+			command_output_printf(output, "no MCC map %s in " GAME_ASSETS_SHOWN_MCC "\n", map);
 			return FALSE;
 		}
 		if (mcc_maps_campaign(index))
@@ -812,7 +814,7 @@ boolean server_map_playable(
 		snprintf(path, sizeof(path), "%s%s.map", cache_files_map_directory(), file);
 		if (!file_is_multiplayer_map(path))
 		{
-			command_output_printf(output, "no multiplayer map %s in the maps folder\n", file);
+			command_output_printf(output, "no multiplayer map %s in " GAME_ASSETS_SHOWN_XBOX "\n", file);
 			return FALSE;
 		}
 		return TRUE;
@@ -823,10 +825,11 @@ boolean server_map_playable(
 	{
 		if (!map_family_xbox_path(map, path, sizeof(path)) || !file_is_multiplayer_map(path))
 		{
-			char pack[MAP_PACK_ID_LENGTH + 1];
+			char pack[MAP_PACK_ID_LENGTH + 1], folder[GAME_ASSETS_NAME_LENGTH + 1];
 
 			map_family_pack_id(map, pack, sizeof(pack));
-			command_output_printf(output, "no multiplayer map %s in maps_%s\n", file, pack);
+			command_output_printf(output, "no multiplayer map %s in %s\n", file,
+				game_assets_pack_shown(pack, folder, sizeof(folder)));
 			return FALSE;
 		}
 		return TRUE;

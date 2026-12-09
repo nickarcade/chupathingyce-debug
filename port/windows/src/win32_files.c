@@ -273,6 +273,31 @@ int posix_rename_directory(const char *from, const char *to)
 	return MoveFileExW(wfrom, wto, 0) ? 0 : fail();
 }
 
+int posix_move_link(const char *from, const char *to, int levels)
+{
+	(void)from;
+	(void)to;
+	(void)levels;
+	return 0;
+}
+
+int posix_make_directory_link(const char *target, const char *path)
+{
+	(void)target;
+	(void)path;
+	errno = EACCES;
+	return -1;
+}
+
+int posix_remove_link(const char *path)
+{
+	wchar_t wide[1024];
+
+	if (!to_wide(path, wide, 1024))
+		return fail();
+	return (RemoveDirectoryW(wide) || DeleteFileW(wide)) ? 0 : fail();
+}
+
 int posix_sync(int descriptor)
 {
 	return _commit(descriptor);
@@ -643,6 +668,53 @@ int posix_rename_directory(const char *from, const char *to)
 	/* (MoveFileA never replaces what is there, and moves within a volume
 	only) */
 	return MoveFileA(from, to) ? 0 : fail();
+}
+
+int posix_move_link(const char *from, const char *to, int levels)
+{
+	/* (a link or junction here stays where it is, and is read there: the
+	data root's move leaves it, xbox_files.c) */
+	(void)from;
+	(void)to;
+	(void)levels;
+	return 0;
+}
+
+#ifndef SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
+#define SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE 0x2
+#endif
+
+int posix_make_directory_link(const char *target, const char *path)
+{
+	char windows_target[MAX_PATH];
+	char *cursor;
+
+	if (strlen(target) >= sizeof(windows_target))
+		return -1;
+	strcpy(windows_target, target);
+	for (cursor = windows_target; *cursor; cursor++)
+	{
+		if (*cursor == '/')
+			*cursor = '\\';
+	}
+	/* (Developer Mode's, without the right to make links; Windows before
+	1703 knows only the first flag) */
+	if (CreateSymbolicLinkA(path, windows_target,
+			SYMBOLIC_LINK_FLAG_DIRECTORY | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE))
+	{
+		return 0;
+	}
+	if (GetLastError() == ERROR_INVALID_PARAMETER && CreateSymbolicLinkA(path, windows_target, SYMBOLIC_LINK_FLAG_DIRECTORY))
+		return 0;
+	return fail();
+}
+
+int posix_remove_link(const char *path)
+{
+	/* (a directory link is taken away as a folder is, leaving its target) */
+	if (RemoveDirectoryA(path) || DeleteFileA(path))
+		return 0;
+	return fail();
 }
 
 int posix_sync(int descriptor)
