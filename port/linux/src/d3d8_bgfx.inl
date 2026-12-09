@@ -1409,7 +1409,7 @@ static char *bg_hlsl(const unsigned int *words, unsigned long word_count, BOOL f
 		goto done;
 	spvc_compiler_create_compiler_options(compiler, &options);
 #ifdef HALO_XBOX_UWP
-	spvc_compiler_options_set_uint(options, SPVC_COMPILER_OPTION_HLSL_SHADER_MODEL, 41);
+	spvc_compiler_options_set_uint(options, SPVC_COMPILER_OPTION_HLSL_SHADER_MODEL, 51);
 #else
 	spvc_compiler_options_set_uint(options, SPVC_COMPILER_OPTION_HLSL_SHADER_MODEL, 50);
 #endif
@@ -1518,7 +1518,7 @@ static unsigned int *bg_dxbc(const char *hlsl, BOOL fragment, unsigned long *siz
 	*size = 0;
 #ifdef HALO_XBOX_UWP
 	result = bg_d3d_compiler(hlsl, strlen(hlsl), fragment ? "pixel" : "vertex", NULL, NULL, "main",
-		fragment ? "ps_4_1" : "vs_4_1", BG_D3DCOMPILE_FLAGS, 0, &code, &errors);
+		fragment ? "ps_5_1" : "vs_5_1", BG_D3DCOMPILE_FLAGS, 0, &code, &errors);
 #else
 	result = bg_d3d_compiler(hlsl, strlen(hlsl), fragment ? "pixel" : "vertex", NULL, NULL, "main",
 		fragment ? "ps_5_0" : "vs_5_0", BG_D3DCOMPILE_FLAGS, 0, &code, &errors);
@@ -11713,7 +11713,7 @@ static BOOL bg_initialize(void)
 #if defined(__APPLE__)
 		started = bg_start(BGFX_RENDERER_TYPE_METAL, width, height);
 #elif defined(HALO_XBOX_UWP)
-		started = bg_start(BGFX_RENDERER_TYPE_DIRECT3D11, width, height);
+		started = bg_start(BGFX_RENDERER_TYPE_DIRECT3D12, width, height);
 #else
 		{
 			static const bgfx_renderer_type_t types[NUMBER_OF_BG_BACKENDS] =

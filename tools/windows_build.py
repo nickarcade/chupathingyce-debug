@@ -200,7 +200,7 @@ class WindowsTarget:
     bgfx: bool = False
     # the dedicated server (tools/server_build.py's units, no SDL)
     server: bool = False
-    # Xbox One UWP Game Mode + Direct3D 11 FL 10_1 (ninja uwp64)
+    # Xbox One UWP Game Mode + Direct3D 12 FL 11_0 (ninja uwp64)
     uwp: bool = False
 
     @property
@@ -430,7 +430,8 @@ WINDOWS64_UWP = replace(
         "-DWINAPI_FAMILY=WINAPI_FAMILY_APP",
         "-D_WIN32_WINNT=0x0A00",
         "-DHALO_XBOX_UWP=1",
-        "-DHALO_D3D11_FL10_1=1",
+        "-DHALO_UWP_GAME_MODE=1",
+        "-DHALO_D3D12_FL11_0=1",
     ],
     win32_flags=[
         *WINDOWS64.win32_flags,
@@ -439,10 +440,11 @@ WINDOWS64_UWP = replace(
         "-fms-runtime-lib=dll",
         "-DWINAPI_FAMILY=WINAPI_FAMILY_APP",
         "-DHALO_XBOX_UWP=1",
-        "-DHALO_D3D11_FL10_1=1",
+        "-DHALO_UWP_GAME_MODE=1",
+        "-DHALO_D3D12_FL11_0=1",
     ],
     ldflags=[],
-    comment="Xbox One (2013 Jaguar APU) UWP Game Mode + Direct3D 11 FL 10_1 build (ninja uwp64)",
+    comment="Xbox One (2013 Jaguar APU) UWP Game Mode + Direct3D 12 FL 11_0 build (ninja uwp64)",
     uwp=True,
 )
 
@@ -640,7 +642,7 @@ def generate_windows_target(n: Writer, sln: Any, target: WindowsTarget) -> None:
         libs = " ".join(
             [_quote(sdl_lib / "SDL3.lib")]
             + [_quote(library) for library in bgfx_libraries]
-            + ["WindowsApp.lib", "runtimeobject.lib", "d3d11.lib", "dxgi.lib", "dxguid.lib",
+            + ["WindowsApp.lib", "runtimeobject.lib", "d3d12.lib", "dxgi.lib", "dxguid.lib",
                "ws2_32.lib", "iphlpapi.lib", "bcrypt.lib",
                "msvcrt.lib", "vcruntime.lib", "ucrt.lib"]
         )
@@ -887,7 +889,7 @@ def generate_windows_target(n: Writer, sln: Any, target: WindowsTarget) -> None:
                 "/TP", "/std:c++20", "/O2", "/Oi", "/Ot", "/Gy", "/GF", "/arch:AVX", "/d2vzeroupper-", "/MD", "/EHsc", "/permissive-",
                 "/DWINAPI_FAMILY=WINAPI_FAMILY_APP", "/D_WIN32_WINNT=0x0A00",
                 "/DNOMINMAX", "/D_CRT_SECURE_NO_WARNINGS",
-                "/DHALO_XBOX_UWP=1", "/DHALO_D3D11_FL10_1=1", "/DUWP_XB1_USE_SDL3=1",
+                "/DHALO_XBOX_UWP=1", "/DHALO_UWP_GAME_MODE=1", "/DHALO_D3D12_FL11_0=1", "/DUWP_XB1_USE_SDL3=1",
                 f"/I{_quote(uwp_dir)}", f"/I{_quote(sdl_include)}",
             ])
             n.build(

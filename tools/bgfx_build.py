@@ -189,7 +189,7 @@ def bgfx_build(n: Writer, target: BgfxTarget) -> List[Path]:
     # (FreeBSD: Vulkan as on Linux, Mesa's drivers; tools/bgfx-patches/0009)
     renderers = {"macos": ["METAL"], "linux": ["VULKAN", "OPENGL"],
                  "windows": ["VULKAN", "DIRECT3D11", "DIRECT3D12", "OPENGL"],
-                 "windows_uwp": ["DIRECT3D11"],
+                 "windows_uwp": ["DIRECT3D12"],
                  "freebsd": ["VULKAN"], "android": ["VULKAN"]}[target.platform]
     platform_flags = {
         "macos": [],
@@ -207,7 +207,7 @@ def bgfx_build(n: Writer, target: BgfxTarget) -> List[Path]:
         "windows": ["-D_CRT_SECURE_NO_WARNINGS", "-D_HAS_EXCEPTIONS=0", "-DNOMINMAX", "-DWIN32_LEAN_AND_MEAN",
                     f"-I{bgfx / '3rdparty/directx-headers/include/directx'}"],
         "windows_uwp": ["-DWINAPI_FAMILY=WINAPI_FAMILY_APP", "-D_WIN32_WINNT=0x0A00", "-DBGFX_CONFIG_VIDEO=0",
-                        "-DBGFX_CONFIG_BLIT_FALLBACK=0", "-DBGFX_CONFIG_MIP_GEN_FALLBACK=0",
+                        "-DBGFX_CONFIG_BLIT_FALLBACK=1", "-DBGFX_CONFIG_MIP_GEN_FALLBACK=1",
                         "-fms-runtime-lib=dll",
                         "-D_CRT_SECURE_NO_WARNINGS", "-D_HAS_EXCEPTIONS=0", "-DNOMINMAX", "-DWIN32_LEAN_AND_MEAN",
                         f"-I{bgfx / '3rdparty/directx-headers/include/directx'}"],
