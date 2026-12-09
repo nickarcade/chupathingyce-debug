@@ -92,7 +92,7 @@ void open_log_file(const std::filesystem::path &root)
             fclose(g_log_file);
         }
         g_log_file = fp;
-        fprintf(g_log_file, "\n=== ChupathingyCE XB1 UWP D3D11 (FL 10_1) log opened ===\n");
+        fprintf(g_log_file, "\n=== ChupathingyCE XB1 UWP Game Mode D3D12 (FL 11_0, SM 5.1) log opened ===\n");
     }
 }
 
@@ -309,7 +309,7 @@ extern "C" int SDL_main(int, char **)
     _putenv_s("HALO_DATA_ROOT", data_root);
     _putenv_s("HALO_SAVE_ROOT", save_root);
     _putenv_s("HALO_LOG_ROOT", wide_to_utf8(logs_dir.wstring()).c_str());
-    _putenv_s("HALO_RENDERER", "d3d11");
+    _putenv_s("HALO_RENDERER", "d3d12");
     _putenv_s("HALO_BGFX_RENDER_THREAD", "1");
     _putenv_s("HALO_DISPLAY_MODE", "fullscreen");
     _putenv_s("HALO_ANTI_ALIASING", "off");
@@ -325,7 +325,7 @@ extern "C" int SDL_main(int, char **)
         }
     }
 
-    uwp_xb1_logf("engine: entering halo_uwp_main() with HALO_RENDERER=d3d11");
+    uwp_xb1_logf("engine: entering halo_uwp_main() with HALO_RENDERER=d3d12 (Game Mode FL 11_0)");
     return halo_uwp_main();
 }
 
