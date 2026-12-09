@@ -52,11 +52,7 @@ try {
     & python @configureArgs
     if ($LASTEXITCODE -ne 0) { throw "configure.py failed with exit code $LASTEXITCODE" }
 
-    Write-Host "Patching bgfx embedded clear shaders to SM 4.0 (D3D11 FL 10_1)..."
-    & python tools\patch_bgfx_uwp_sm4.py
-    if ($LASTEXITCODE -ne 0) { throw "patch_bgfx_uwp_sm4.py failed with exit code $LASTEXITCODE" }
-
-    Write-Host "Building full ChupathingyCE Xbox One UWP D3D11 engine (ninja uwp64)..."
+    Write-Host "Building full ChupathingyCE Xbox One UWP Game Mode D3D12 (FL 11_0, SM 5.1) engine (ninja uwp64)..."
     & ninja -k 0 uwp64
     if ($LASTEXITCODE -ne 0) { throw "ninja uwp64 failed with exit code $LASTEXITCODE" }
 } finally {
