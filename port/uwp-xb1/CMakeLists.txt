@@ -7,8 +7,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
 
 option(HALO_UWP_XB1 "Enable Xbox One (2013 Jaguar APU) UWP target defines" ON)
-option(HALO_D3D11_FL10_1 "Cap Direct3D 11 device creation to Feature Level 10_1" ON)
-option(UWP_XB1_STANDALONE_SMOKE "Build Stage-1 Xbox One UWP Game Mode + D3D11 FL 10_1 hardware bring-up app" ON)
+option(HALO_UWP_GAME_MODE "Build exclusively for Xbox One UWP Game Mode (D3D12 FL 11_0)" ON)
+option(UWP_XB1_STANDALONE_SMOKE "Build Stage-1 Xbox One UWP Game Mode + D3D12 FL 11_0 hardware bring-up app" ON)
 set(UWP_XB1_SDL3_ROOT "" CACHE PATH "Optional path to prebuilt XboxEmulationHub/SDL3-uwp (include + lib/x64/store)")
 
 set(UWP_XB1_COMMON_DEFS
@@ -18,7 +18,8 @@ set(UWP_XB1_COMMON_DEFS
     _CRT_SECURE_NO_WARNINGS
     NOMINMAX
     $<$<BOOL:${HALO_UWP_XB1}>:HALO_XBOX_UWP=1>
-    $<$<BOOL:${HALO_D3D11_FL10_1}>:HALO_D3D11_FL10_1=1>
+    $<$<BOOL:${HALO_UWP_GAME_MODE}>:HALO_UWP_GAME_MODE=1>
+    $<$<BOOL:${HALO_UWP_GAME_MODE}>:HALO_D3D12_FL11_0=1>
 )
 
 add_library(uwp_xb1_platform STATIC
@@ -38,7 +39,7 @@ target_compile_options(uwp_xb1_platform PRIVATE
 
 target_link_libraries(uwp_xb1_platform PUBLIC
     WindowsApp.lib
-    d3d11.lib
+    d3d12.lib
     dxgi.lib
 )
 
@@ -67,7 +68,7 @@ if(UWP_XB1_STANDALONE_SMOKE)
     )
     target_link_libraries(chupathingyce_xb1 PRIVATE
         WindowsApp.lib
-        d3d11.lib
+        d3d12.lib
         dxgi.lib
     )
     if(UWP_XB1_SDL3_ROOT AND EXISTS "${UWP_XB1_SDL3_ROOT}/include/SDL3/SDL.h")
