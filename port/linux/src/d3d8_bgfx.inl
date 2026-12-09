@@ -1408,11 +1408,7 @@ static char *bg_hlsl(const unsigned int *words, unsigned long word_count, BOOL f
 			SPVC_SUCCESS)
 		goto done;
 	spvc_compiler_create_compiler_options(compiler, &options);
-#ifdef HALO_XBOX_UWP
-	spvc_compiler_options_set_uint(options, SPVC_COMPILER_OPTION_HLSL_SHADER_MODEL, 51);
-#else
 	spvc_compiler_options_set_uint(options, SPVC_COMPILER_OPTION_HLSL_SHADER_MODEL, 50);
-#endif
 	/* (Direct3D has no point size: the vertex shaders' gl_PointSize is
 	left out, as Direct3D 11 draws points one pixel wide) */
 	spvc_compiler_options_set_bool(options, SPVC_COMPILER_OPTION_HLSL_POINT_SIZE_COMPAT, SPVC_TRUE);
@@ -1516,13 +1512,8 @@ static unsigned int *bg_dxbc(const char *hlsl, BOOL fragment, unsigned long *siz
 	long result;
 
 	*size = 0;
-#ifdef HALO_XBOX_UWP
-	result = bg_d3d_compiler(hlsl, strlen(hlsl), fragment ? "pixel" : "vertex", NULL, NULL, "main",
-		fragment ? "ps_5_1" : "vs_5_1", BG_D3DCOMPILE_FLAGS, 0, &code, &errors);
-#else
 	result = bg_d3d_compiler(hlsl, strlen(hlsl), fragment ? "pixel" : "vertex", NULL, NULL, "main",
 		fragment ? "ps_5_0" : "vs_5_0", BG_D3DCOMPILE_FLAGS, 0, &code, &errors);
-#endif
 	if (result >= 0 && code)
 	{
 		size_t length = code->table->buffer_size(code);
@@ -2135,7 +2126,7 @@ static void bg_cache_start(void)
 	{
 		size_t used = strlen(versions);
 
-		snprintf(versions + used, sizeof(versions) - used, " d3dcompiler %s flags %x", bg_d3d_compiler_identity,
+		snprintf(versions + used, sizeof(versions) - used, " d3dcompiler %s flags %x sm50", bg_d3d_compiler_identity,
 			BG_D3DCOMPILE_FLAGS);
 	}
 #endif
