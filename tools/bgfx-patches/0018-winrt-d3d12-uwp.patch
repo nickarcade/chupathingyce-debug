@@ -106,7 +106,7 @@ index 9c1b95e..4c82c10 100644
  					| BGFX_CAPS_TEXTURE_CUBE_ARRAY
  					| (m_directAccessSupport ? BGFX_CAPS_TEXTURE_DIRECT_ACCESS : 0)
   					| BGFX_CAPS_TEXTURE_EXTERNAL
-@@ -3631,10 +3633,10 @@ namespace bgfx { namespace d3d12
+@@ -3631,11 +3633,11 @@ namespace bgfx { namespace d3d12
  
  			if (frameBuffer.isSwapChain() )
  			{
