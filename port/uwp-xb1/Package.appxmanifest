@@ -17,7 +17,7 @@
     PhonePublisherId="00000000-0000-0000-0000-000000000000" />
 
   <Properties>
-    <DisplayName>ChupathingyCE (XB1 Direct3D 11)</DisplayName>
+    <DisplayName>ChupathingyCE (XB1 Direct3D 12)</DisplayName>
     <PublisherDisplayName>nickarcade</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
@@ -44,7 +44,7 @@
       EntryPoint="ChupathingyCE.App">
       <uap:VisualElements
         DisplayName="ChupathingyCE XB1"
-        Description="ChupathingyCE native Direct3D 11 FL 10_1 build for Xbox One UWP Game Mode"
+        Description="ChupathingyCE native Direct3D 12 FL 11_0 (SM 5.1) build for Xbox One UWP Game Mode"
         BackgroundColor="#101010"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png">
