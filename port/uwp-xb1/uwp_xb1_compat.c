@@ -111,6 +111,5 @@ int uwp_xb1_protect_pages(void *address, size_t size, int prot)
 
 const char *uwp_xb1_default_renderer(void)
 {
-    return "d3d11";
+    return "d3d12";
 }
-
