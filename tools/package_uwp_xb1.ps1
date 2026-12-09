@@ -65,9 +65,9 @@ Copy-Item $d3dCompiler (Join-Path $stageDir "d3dcompiler_47.dll")
 Write-Host "Bundled d3dcompiler_47.dll from $d3dCompiler"
 
 $suffix = if ($Configuration -eq "Debug") { "-Debug" } else { "" }
-$msixPath = Join-Path $outDir "ChupathingyCE-XB1-D3D11$suffix.msix"
+$msixPath = Join-Path $outDir "ChupathingyCE-XB1-D3D12$suffix.msix"
 $pfxPath = Join-Path $buildDir "xb1-dev.pfx"
-$cerPath = Join-Path $outDir "ChupathingyCE-XB1-D3D11$suffix.cer"
+$cerPath = Join-Path $outDir "ChupathingyCE-XB1-D3D12$suffix.cer"
 
 Write-Host "Staged payload:"
 Get-ChildItem -Path $stageDir | Format-Table Name, Length -AutoSize
