@@ -58,14 +58,14 @@ yet. If VULKAN still fails for you, tell us and send your logs.
 ### Older graphics cards
 
 The game skips Vulkan drivers that run badly on older computers and uses
-OpenGL. If the game is slow, set **PERFORMANCE** to **POTATO** in the
-display settings, and try **LIGHT EFFECTS** at **LOW** or **OFF**. More in
+OpenGL. If the game is slow, set **PRESET** to **PERFORMANCE** in the
+display settings, or **LIGHTING** to **XBOX**. More in
 [docs/settings.md](settings.md#renderers).
 
 ## The game says your maps are wrong
 
-The `maps` folder needs the Xbox maps from your disc image. Halo PC and
-Custom Edition maps go in `maps_ce`, `maps_md` and `maps_pc` beside it. On
+The `assets_halo/maps` folder needs the Xbox maps from your disc image. Halo PC and
+Custom Edition maps go in `assets_halo/ce`, `assets_halo/md` and `assets_halo/pc` beside it. On
 Windows, Mac and Linux the setup screen opens on **MAPS** and says what's
 missing. See [docs/install.md](install.md#where-your-files-go) and
 [docs/maps.md](maps.md).
