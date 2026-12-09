@@ -1,15 +1,18 @@
 diff --git a/include/bgfx/embedded_shader.h b/include/bgfx/embedded_shader.h
-index 1f5ab72..ebd9184 100644
+index 1f5ab72..8685db8 100644
 --- a/include/bgfx/embedded_shader.h
 +++ b/include/bgfx/embedded_shader.h
-@@ -31,6 +31,7 @@
- #ifndef BGFX_PLATFORM_SUPPORTS_DXIL
- #	define BGFX_PLATFORM_SUPPORTS_DXIL (0 \
- 		|| BX_PLATFORM_WINDOWS            \
-+		|| BX_PLATFORM_WINRT              \
- 		|| BX_PLATFORM_XBOXONE            \
- 		)
+@@ -114,6 +114,10 @@
+ #	undef  BGFX_EMBEDDED_SHADER_DXIL
+ #	define BGFX_EMBEDDED_SHADER_DXIL(_renderer, _name) \
+ 	{ _renderer, BGFX_EMBEDDED_SHADER_CONCATENATE(_name, _dxil), BGFX_EMBEDDED_SHADER_COUNTOF(BGFX_EMBEDDED_SHADER_CONCATENATE(_name, _dxil) ) },
++#elif BGFX_PLATFORM_SUPPORTS_DXBC
++#	undef  BGFX_EMBEDDED_SHADER_DXIL
++#	define BGFX_EMBEDDED_SHADER_DXIL(_renderer, _name) \
++	{ _renderer, BGFX_EMBEDDED_SHADER_CONCATENATE(_name, _dxbc), BGFX_EMBEDDED_SHADER_COUNTOF(BGFX_EMBEDDED_SHADER_CONCATENATE(_name, _dxbc) ) },
  #endif // BGFX_PLATFORM_SUPPORTS_DXIL
+ 
+ #if BGFX_PLATFORM_SUPPORTS_PSSL
 diff --git a/src/dxgi.cpp b/src/dxgi.cpp
 index 7c7d29a..40cb6aa 100644
 --- a/src/dxgi.cpp
@@ -46,7 +49,7 @@ index 2dc6765..51b3a70 100644
  #else
  		typedef ::IDXGIAdapter    AdapterI;
 diff --git a/src/renderer_d3d12.cpp b/src/renderer_d3d12.cpp
-index 5fd3b3b..511fa83 100644
+index 5fd3b3b..49fe5d3 100644
 --- a/src/renderer_d3d12.cpp
 +++ b/src/renderer_d3d12.cpp
 @@ -606,7 +606,7 @@ namespace bgfx { namespace d3d12
@@ -181,7 +184,120 @@ index 5fd3b3b..511fa83 100644
  
  		int64_t m_presentElapsed;
  		uint16_t m_numWindows;
-@@ -6095,6 +6097,8 @@ namespace bgfx { namespace d3d12
+@@ -5952,7 +5954,7 @@ namespace bgfx { namespace d3d12
+ 		}
+ 
+ 		m_completedFence = 0;
+-		m_currentFence   = 0;
++		m_currentFence   = 1;
+ 		DX_CHECK(_device->CreateFence(
+ 			  0
+ 			, D3D12_FENCE_FLAG_NONE
+@@ -5979,6 +5981,11 @@ namespace bgfx { namespace d3d12
+ 			DX_CHECK(m_commandList[ii].m_commandList->Close() );
+ 		}
+ 
++#if BX_PLATFORM_WINRT
++		m_pipelineStatsQueryHeap = NULL;
++		m_pipelineStatsReadBack  = NULL;
++		m_pipelineStats          = NULL;
++#else
+ 		const D3D12_QUERY_HEAP_DESC queryHeapDesc =
+ 		{
+ 			.Type     = D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS,
+@@ -6002,6 +6009,7 @@ namespace bgfx { namespace d3d12
+ 			.End = kMaxCommandLists*sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS),
+ 		};
+ 		m_pipelineStatsReadBack->Map(0, &range, (void**)&m_pipelineStats);
++#endif // BX_PLATFORM_WINRT
+ 	}
+ 
+ 	void CommandQueueD3D12::shutdown()
+@@ -6031,14 +6039,20 @@ namespace bgfx { namespace d3d12
+ 			DX_RELEASE(m_commandQueue, 0);
+ 		}
+ 
+-		const D3D12_RANGE range =
++		if (NULL != m_pipelineStatsReadBack)
+ 		{
+-			.Begin = 0,
+-			.End = kMaxCommandLists*sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS),
+-		};
+-		m_pipelineStatsReadBack->Unmap(0, &range);
+-		DX_RELEASE(m_pipelineStatsQueryHeap, 0);
+-		DX_RELEASE(m_pipelineStatsReadBack, 0);
++			const D3D12_RANGE range =
++			{
++				.Begin = 0,
++				.End = kMaxCommandLists*sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS),
++			};
++			m_pipelineStatsReadBack->Unmap(0, &range);
++			DX_RELEASE(m_pipelineStatsReadBack, 0);
++		}
++		if (NULL != m_pipelineStatsQueryHeap)
++		{
++			DX_RELEASE(m_pipelineStatsQueryHeap, 0);
++		}
+ 	}
+ 
+ 	ID3D12GraphicsCommandList* CommandQueueD3D12::alloc()
+@@ -6051,11 +6065,14 @@ namespace bgfx { namespace d3d12
+ 		CommandList& commandList = m_commandList[m_control.m_current];
+ 		DX_CHECK(commandList.m_commandAllocator->Reset() );
+ 		DX_CHECK(commandList.m_commandList->Reset(commandList.m_commandAllocator, NULL) );
+-		commandList.m_commandList->BeginQuery(
+-			  m_pipelineStatsQueryHeap
+-			, D3D12_QUERY_TYPE_PIPELINE_STATISTICS
+-			, m_control.m_current
+-			);
++		if (NULL != m_pipelineStatsQueryHeap)
++		{
++			commandList.m_commandList->BeginQuery(
++				  m_pipelineStatsQueryHeap
++				, D3D12_QUERY_TYPE_PIPELINE_STATISTICS
++				, m_control.m_current
++				);
++		}
+ 		return commandList.m_commandList;
+ 	}
+ 
+@@ -6069,19 +6086,22 @@ namespace bgfx { namespace d3d12
+ 			s_renderD3D12->m_textures[th.idx].setState(commandList.m_commandList, D3D12_RESOURCE_STATE_COMMON);
+ 		}
+ 
+-		commandList.m_commandList->EndQuery(
+-			  m_pipelineStatsQueryHeap
+-			, D3D12_QUERY_TYPE_PIPELINE_STATISTICS
+-			, currentIdx
+-			);
+-		commandList.m_commandList->ResolveQueryData(
+-			  m_pipelineStatsQueryHeap
+-			, D3D12_QUERY_TYPE_PIPELINE_STATISTICS
+-			, currentIdx
+-			, 1
+-			, m_pipelineStatsReadBack
+-			, currentIdx*sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS)
+-			);
++		if (NULL != m_pipelineStatsQueryHeap)
++		{
++			commandList.m_commandList->EndQuery(
++				  m_pipelineStatsQueryHeap
++				, D3D12_QUERY_TYPE_PIPELINE_STATISTICS
++				, currentIdx
++				);
++			commandList.m_commandList->ResolveQueryData(
++				  m_pipelineStatsQueryHeap
++				, D3D12_QUERY_TYPE_PIPELINE_STATISTICS
++				, currentIdx
++				, 1
++				, m_pipelineStatsReadBack
++				, currentIdx*sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS)
++				);
++		}
+ 
+ 		HRESULT hr = commandList.m_commandList->Close();
+ 
+@@ -6095,6 +6115,8 @@ namespace bgfx { namespace d3d12
  
  #if BX_PLATFORM_LINUX
  		commandList.m_event = NULL;
@@ -190,7 +306,7 @@ index 5fd3b3b..511fa83 100644
  #else
  		commandList.m_event = CreateEventExA(NULL, NULL, 0, EVENT_ALL_ACCESS);
  #endif // BX_PLATFORM_LINUX
-@@ -6167,7 +6171,7 @@ namespace bgfx { namespace d3d12
+@@ -6167,7 +6189,7 @@ namespace bgfx { namespace d3d12
  #if BX_PLATFORM_LINUX
  		BX_UNUSED(commandList, _ms);
  #else
@@ -199,7 +315,29 @@ index 5fd3b3b..511fa83 100644
  		{
  			CloseHandle(commandList.m_event);
  			commandList.m_event = NULL;
-@@ -8495,7 +8499,7 @@ namespace bgfx { namespace d3d12
+@@ -6181,7 +6203,9 @@ namespace bgfx { namespace d3d12
+ 			else
+ 			{
+ 				m_completedFence = completedFence;
++#if !BX_PLATFORM_WINRT
+ 				m_commandQueue->Wait(m_fence, m_completedFence);
++#endif // !BX_PLATFORM_WINRT
+ 			}
+ 
+ 			ResourceArray& ra = m_release[m_control.m_read];
+@@ -6191,7 +6215,10 @@ namespace bgfx { namespace d3d12
+ 			}
+ 			ra.clear();
+ 
+-			m_pipelineStatsSum.add(m_pipelineStats[m_control.m_read]);
++			if (NULL != m_pipelineStats)
++			{
++				m_pipelineStatsSum.add(m_pipelineStats[m_control.m_read]);
++			}
+ 
+ 			m_control.consume(1);
+ 
+@@ -8495,7 +8522,7 @@ namespace bgfx { namespace d3d12
  		m_denseIdx = _denseIdx;
  		m_num      = 1;
  
@@ -208,7 +346,7 @@ index 5fd3b3b..511fa83 100644
  		const DxgiSwapChainDesc scd = getSwapChainDesc();
  
  		HRESULT hr;
-@@ -8522,15 +8526,17 @@ namespace bgfx { namespace d3d12
+@@ -8522,15 +8549,17 @@ namespace bgfx { namespace d3d12
  			m_frameLatencyWaitableObject = m_swapChain->GetFrameLatencyWaitableObject();
  		}
  
@@ -227,7 +365,7 @@ index 5fd3b3b..511fa83 100644
  	}
  
  	void FrameBufferD3D12::update(const SwapChain& _desc)
-@@ -8541,7 +8547,7 @@ namespace bgfx { namespace d3d12
+@@ -8541,7 +8570,7 @@ namespace bgfx { namespace d3d12
  			return;
  		}
  
@@ -236,7 +374,7 @@ index 5fd3b3b..511fa83 100644
  		if ( (m_desc.flags & BGFX_SWAP_CHAIN_TRANSPARENT_BACKBUFFER) != (_desc.flags & BGFX_SWAP_CHAIN_TRANSPARENT_BACKBUFFER) )
  		{
  			s_renderD3D12->finishAll(true);
-@@ -8552,18 +8558,19 @@ namespace bgfx { namespace d3d12
+@@ -8552,18 +8581,19 @@ namespace bgfx { namespace d3d12
  		}
  
  		const SwapChain prev = m_desc;
@@ -258,7 +396,7 @@ index 5fd3b3b..511fa83 100644
  		uint32_t nodeMask[] = { 1, 1, 1, 1 };
  		IUnknown* presentQueue[] =
  		{
-@@ -8575,6 +8582,9 @@ namespace bgfx { namespace d3d12
+@@ -8575,6 +8605,9 @@ namespace bgfx { namespace d3d12
  		static_assert(BX_COUNTOF(nodeMask) == BX_COUNTOF(presentQueue) );
  
  		const HRESULT hr = s_renderD3D12->m_dxgi.resizeBuffers(m_swapChain, scd, nodeMask, presentQueue);
@@ -268,7 +406,7 @@ index 5fd3b3b..511fa83 100644
  
  		if (FAILED(hr) )
  		{
-@@ -8600,12 +8610,12 @@ namespace bgfx { namespace d3d12
+@@ -8600,12 +8633,12 @@ namespace bgfx { namespace d3d12
  		m_swapChainFormat = scd.format;
  
  		createSwapChainViews();
@@ -283,7 +421,7 @@ index 5fd3b3b..511fa83 100644
  		ID3D12Device* device = s_renderD3D12->m_device;
  
  		const FrameBufferHandle fbh = { s_renderD3D12->m_frameBuffers.indexOf(*this) };
-@@ -8761,12 +8771,12 @@ namespace bgfx { namespace d3d12
+@@ -8761,12 +8794,12 @@ namespace bgfx { namespace d3d12
  
  		m_width  = scd.width;
  		m_height = scd.height;
@@ -298,7 +436,7 @@ index 5fd3b3b..511fa83 100644
  		const uint32_t num = getSwapChainDesc().bufferCount;
  
  		for (uint32_t ii = 0; ii < num; ++ii)
-@@ -8802,7 +8812,7 @@ namespace bgfx { namespace d3d12
+@@ -8802,7 +8835,7 @@ namespace bgfx { namespace d3d12
  		}
  #else
  		BX_UNUSED(_defer);
@@ -307,8 +445,84 @@ index 5fd3b3b..511fa83 100644
  	}
  
  	uint16_t FrameBufferD3D12::destroy()
-@@ -10241,7 +10251,7 @@ namespace bgfx { namespace d3d12
+@@ -9191,6 +9224,13 @@ namespace bgfx { namespace d3d12
+ 
+ 	void TimerQueryD3D12::create()
+ 	{
++#if BX_PLATFORM_WINRT
++		m_queryHeap   = NULL;
++		m_readback    = NULL;
++		m_queryResult = NULL;
++		m_frequency   = 10000000;
++		m_control.reset();
++#else
+ 		ID3D12Device* device = s_renderD3D12->m_device;
+ 
+ 		D3D12_QUERY_HEAP_DESC queryHeapDesc =
+@@ -9220,20 +9260,27 @@ namespace bgfx { namespace d3d12
+ 		m_readback->Map(0, &range, (void**)&m_queryResult);
+ 
+ 		m_control.reset();
++#endif // BX_PLATFORM_WINRT
+ 	}
+ 
+ 	void TimerQueryD3D12::shutdown()
+ 	{
+-		D3D12_RANGE range = { 0, 0 };
+-		m_readback->Unmap(0, &range);
+-
+-		DX_RELEASE(m_queryHeap, 0);
+-		DX_RELEASE(m_readback, 0);
++		if (NULL != m_readback)
++		{
++			D3D12_RANGE range = { 0, 0 };
++			m_readback->Unmap(0, &range);
++			DX_RELEASE(m_readback, 0);
++		}
++		if (NULL != m_queryHeap)
++		{
++			DX_RELEASE(m_queryHeap, 0);
++		}
+ 	}
+ 
+ 	void TimerQueryD3D12::resize(uint32_t _size)
+ 	{
+-		if (_size == m_control.getSize() )
++		if (NULL == m_queryHeap
++		||  _size == m_control.getSize() )
+ 		{
+ 			return;
+ 		}
+@@ -9254,6 +9301,11 @@ namespace bgfx { namespace d3d12
+ 
+ 	uint32_t TimerQueryD3D12::begin(uint32_t _resultIdx, uint32_t _frameNum)
+ 	{
++		if (NULL == m_queryHeap)
++		{
++			return UINT32_MAX;
++		}
++
+ 		ID3D12GraphicsCommandList* commandList = s_renderD3D12->m_commandList;
+ 
+ 		while (0 == m_control.reserve(1) )
+@@ -9283,6 +9335,12 @@ namespace bgfx { namespace d3d12
+ 
+ 	void TimerQueryD3D12::end(uint32_t _idx)
+ 	{
++		if (UINT32_MAX == _idx
++		||  NULL == m_queryHeap)
++		{
++			return;
++		}
++
+ 		ID3D12GraphicsCommandList* commandList = s_renderD3D12->m_commandList;
+ 
+ 		Query& query  = m_query[_idx];
+@@ -10239,9 +10297,10 @@ namespace bgfx { namespace d3d12
+ 		Profiler<TimerQueryD3D12> profiler(
+ 			  _render
  			, m_gpuTimer
++			, BX_ENABLED(!BX_PLATFORM_WINRT)
  			);
  
 -#if BX_PLATFORM_WINDOWS
@@ -316,7 +530,7 @@ index 5fd3b3b..511fa83 100644
  		if (NULL != mainFrameBuffer().m_swapChain)
  		{
  			m_backBufferColorIdx = mainFrameBuffer().m_swapChain->GetCurrentBackBufferIndex();
-@@ -10252,7 +10262,7 @@ namespace bgfx { namespace d3d12
+@@ -10252,7 +10311,7 @@ namespace bgfx { namespace d3d12
  		}
  #else
  		m_backBufferColorIdx = (m_backBufferColorIdx+1) % m_scd.bufferCount;
