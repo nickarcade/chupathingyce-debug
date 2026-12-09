@@ -120,7 +120,7 @@ index 9c1b95e..4c82c10 100644
  			}
  
  			return getRtv(_fbh, 0);
-@@ -6095,7 +6097,9 @@ namespace bgfx { namespace d3d12
+@@ -6095,6 +6097,8 @@ namespace bgfx { namespace d3d12
  
  #if BX_PLATFORM_LINUX
  		commandList.m_event = NULL;
