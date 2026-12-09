@@ -1,0 +1,28 @@
+--- a/src/renderer_d3d12.cpp
++++ b/src/renderer_d3d12.cpp
+@@ -1582,7 +1582,11 @@
+ 				m_scd.bufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+ 				m_scd.bufferCount = bx::clamp<uint8_t>(_init.swapChain.numBackBuffers, 2, BGFX_CONFIG_MAX_BACK_BUFFERS );
+ 				m_scd.scaling = 0 == _init.swapChain.ndt
++#if BX_PLATFORM_WINRT
++					? DXGI_SCALING_STRETCH
++#else
+ 					? DXGI_SCALING_NONE
++#endif
+ 					: DXGI_SCALING_STRETCH
+ 					;
+ 				m_scd.swapEffect =
+@@ -1598,7 +1602,13 @@
+ 					;
+ 				m_scd.flags      = BX_ENABLED(BX_PLATFORM_WINRT) ? 0 : DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
+ 
++#if BX_PLATFORM_WINRT
++				m_scd.maxFrameLatency = 0 == _init.swapChain.maxFrameLatency
++					? 2
++					: bx::min<uint8_t>(_init.swapChain.maxFrameLatency, BGFX_CONFIG_MAX_FRAME_LATENCY);
++#else
+ 				m_scd.maxFrameLatency = bx::min<uint8_t>(_init.swapChain.maxFrameLatency, BGFX_CONFIG_MAX_FRAME_LATENCY);
++#endif
+ 				m_scd.waitable        = false;
+ 				m_scd.nwh             = _init.swapChain.nwh;
+ 				m_scd.ndt             = _init.swapChain.ndt;
