@@ -35,6 +35,7 @@ BGFX_REPOSITORIES = {
 }
 # our changes to bgfx, applied to the fetched sources (tools/bgfx-patches)
 BGFX_PATCHES = sorted(Path("tools/bgfx-patches").glob("*.patch"))
+BX_PATCHES = sorted(Path("tools/bx-patches").glob("*.patch"))
 # its limits for the game: visibility tests (lens flares, The Library's
 # lights), and vertex and index buffers: the vertex cache keeps a buffer for
 # each range of a level it draws, and a draw past the frame's transient
@@ -120,6 +121,20 @@ def fetch_bgfx() -> bool:
             raise BgfxPatchError(f"tools/bgfx-patches/{name} does not apply to bgfx at "
                                  f"{BGFX_REPOSITORIES['bgfx'][1][:12]}: fix the patch or the pin (tools/bgfx_build.py)")
     stamp.write_text(wanted)
+    # Apply bx patches (tools/bx-patches), e.g. WinRT memoryMap guard.
+    bx = BGFX_SOURCES / "bx"
+    bx_stamp = bx / ".halo-patches"
+    bx_patches = [(patch.name, patch.read_bytes().replace(b"\r\n", b"\n")) for patch in BX_PATCHES]
+    bx_wanted = "".join(f"{name} {hashlib.sha256(text).hexdigest()}\n" for name, text in bx_patches)
+    if not (bx_stamp.is_file() and bx_stamp.read_text() == bx_wanted):
+        if subprocess.run(["git", "-C", str(bx), "-c", "core.autocrlf=false", "checkout", "-q", "-f", "--", "."]).returncode != 0:
+            return False
+        for name, text in bx_patches:
+            print(f"Patching bx: {name}")
+            if subprocess.run(["git", "-C", str(bx), "apply", "-"], input=text).returncode != 0:
+                raise BgfxPatchError(f"tools/bx-patches/{name} does not apply to bx at "
+                                     f"{BGFX_REPOSITORIES['bx'][1][:12]}: fix the patch or the pin (tools/bgfx_build.py)")
+        bx_stamp.write_text(bx_wanted)
     return True
 
 

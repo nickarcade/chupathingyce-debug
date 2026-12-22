@@ -1,0 +1,11 @@
+diff --git a/src/os.cpp b/src/os.cpp
+--- a/src/os.cpp
++++ b/src/os.cpp
+@@ -675,7 +675,6 @@ namespace bx
+ 		return _address;
+ 
+ #elif  BX_PLATFORM_WINDOWS \
+-	|| BX_PLATFORM_WINRT   \
+ 	|| BX_PLATFORM_XBOXONE
+ 		if (NULL == _address)
+ 		{
