@@ -6413,6 +6413,7 @@ void pc_menu_host_view(struct menu_host_view *view)
 boolean pc_menu_host_page_open(short page)
 {
 	long ui_widget_port_active_screen_tag(void);
+	extern char *tag_get_name(long tag_index);
 	long tag = ui_widget_port_active_screen_tag();
 	char const *name = tag != NONE ? tag_get_name(tag) : NULL;
 	char shown[64];

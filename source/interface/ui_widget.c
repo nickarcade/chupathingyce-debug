@@ -11073,8 +11073,13 @@ void render_ui_widgets(
 		if (shadowrun_mode_active() && !menu_screens_active())
 		{
 			extern void shadowrun_settings_pause_prompt(long screen_tag);
+#if defined(HALO_GUIDE) && (!defined(HALO_MCC) || HALO_MCC)
+			long ui_widget_port_active_screen_tag(void);
 
 			shadowrun_settings_pause_prompt(ui_widget_port_active_screen_tag());
+#else
+			shadowrun_settings_pause_prompt(NONE);
+#endif
 		}
 		/* (the Xbox's menus' Select Map: its set and Y=SEARCH over the
 		cards, menu_map_select.c) */
