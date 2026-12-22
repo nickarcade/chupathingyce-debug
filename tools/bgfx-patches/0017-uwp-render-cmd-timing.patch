@@ -1,8 +1,8 @@
 diff --git a/src/bgfx.cpp b/src/bgfx.cpp
-index 58d4391fc..e4bd900c7 100644
+index 522f5b9..026013b 100644
 --- a/src/bgfx.cpp
 +++ b/src/bgfx.cpp
-@@ -39,6 +39,20 @@ BX_ERROR_RESULT(BGFX_ERROR_VIDEO_CODEC_VALIDATION,  BX_MAKEFOURCC('b', 'g', 0, 4
+@@ -40,6 +40,20 @@ BX_ERROR_RESULT(BGFX_ERROR_VIDEO_CODEC_VALIDATION,  BX_MAKEFOURCC('b', 'g', 0, 4
  extern "C" char bgfx_gpu_name[256];
  char bgfx_gpu_name[256];
  
@@ -23,7 +23,7 @@ index 58d4391fc..e4bd900c7 100644
  // Whether the Vulkan renderer times each frame on the GPU, set by the
  // application before bgfx::init (it declares the same variable). Off, it
  // writes no timestamps: NVIDIA's driver crashed in the frame's first one.
-@@ -3476,22 +3490,33 @@ namespace bgfx
+@@ -3869,22 +3883,33 @@ namespace bgfx
  		NSAutoreleasePoolScope pool;
  #endif // BX_PLATFORM_OSX || BX_PLATFORM_IOS || BX_PLATFORM_VISIONOS
  
@@ -57,7 +57,7 @@ index 58d4391fc..e4bd900c7 100644
  			if (m_rendererInitialized)
  			{
  				const uint64_t latencyFrameId = m_render->m_latencyFrameId;
-@@ -3522,11 +3547,22 @@ namespace bgfx
+@@ -3915,11 +3940,22 @@ namespace bgfx
  					}
  				}
  			}
@@ -80,7 +80,7 @@ index 58d4391fc..e4bd900c7 100644
  
  			m_flipAfterRender = 0 != (m_render->m_reset & BGFX_RESET_FLIP_AFTER_RENDER);
  			m_flushPrevFrame  = m_render->m_flush;
-@@ -3538,7 +3574,9 @@ namespace bgfx
+@@ -3931,7 +3967,9 @@ namespace bgfx
  				if (!m_flushPrevFrame)
  				{
  					BGFX_PROFILER_SCOPE("bgfx/flip", kColorSubmit);

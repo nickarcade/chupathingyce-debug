@@ -1,8 +1,8 @@
 diff --git a/src/renderer_d3d11.cpp b/src/renderer_d3d11.cpp
-index 7cf77c9d8..bb277b9ed 100644
+index c76b7a2..bea730a 100644
 --- a/src/renderer_d3d11.cpp
 +++ b/src/renderer_d3d11.cpp
-@@ -1270,6 +1270,64 @@ namespace bgfx { namespace d3d11
+@@ -1269,6 +1269,64 @@ namespace bgfx { namespace d3d11
  				m_deviceCtx1 = NULL;
  			}
  
@@ -67,7 +67,7 @@ index 7cf77c9d8..bb277b9ed 100644
  #if USE_D3D11_DYNAMIC_LIB
  			if constexpr (BX_ENABLED(BGFX_CONFIG_DEBUG_ANNOTATION) )
  			{
-@@ -1777,6 +1835,11 @@ namespace bgfx { namespace d3d11
+@@ -1775,6 +1833,11 @@ namespace bgfx { namespace d3d11
  			m_agsDll = NULL;
  
  			m_deviceCtx->ClearState();
@@ -79,7 +79,7 @@ index 7cf77c9d8..bb277b9ed 100644
  			m_deviceCtx->Flush();
  
  			m_zeroInitTileCache.invalidate();
-@@ -1794,6 +1857,13 @@ namespace bgfx { namespace d3d11
+@@ -1792,6 +1855,13 @@ namespace bgfx { namespace d3d11
  			m_textures.each([](TextureD3D11& _texture) { _texture.destroy(); });
  
  			DX_RELEASE(m_uploadRing, 0);
@@ -93,7 +93,7 @@ index 7cf77c9d8..bb277b9ed 100644
  
  			DX_RELEASE_I(m_deviceCtx1);
  			DX_RELEASE(m_annotation, 1);
-@@ -2342,6 +2412,9 @@ namespace bgfx { namespace d3d11
+@@ -2341,6 +2411,9 @@ namespace bgfx { namespace d3d11
  				| BGFX_STATE_DEPTH_TEST_ALWAYS
  				;
  
@@ -103,7 +103,7 @@ index 7cf77c9d8..bb277b9ed 100644
  			setBlendState(state);
  			setDepthStencilState(state);
  			setRasterizerState(state);
-@@ -2370,9 +2443,12 @@ namespace bgfx { namespace d3d11
+@@ -2369,9 +2442,12 @@ namespace bgfx { namespace d3d11
  			uint8_t flags = predefined.m_type;
  			setShaderUniform(flags, predefined.m_loc, proj, 4);
  
@@ -117,7 +117,7 @@ index 7cf77c9d8..bb277b9ed 100644
  		}
  
  		void dbgTextRender(TextVideoMemBlitter& _blitter, uint32_t _numIndices) override
-@@ -2507,6 +2583,9 @@ namespace bgfx { namespace d3d11
+@@ -2506,6 +2582,9 @@ namespace bgfx { namespace d3d11
  			m_rasterizerStateCache.invalidate();
  			m_samplerStateCache.invalidate();
  			m_srvUavLru.invalidate();
@@ -127,7 +127,7 @@ index 7cf77c9d8..bb277b9ed 100644
  		}
  
  		void invalidateCompute()
-@@ -2569,6 +2648,11 @@ namespace bgfx { namespace d3d11
+@@ -2568,6 +2647,11 @@ namespace bgfx { namespace d3d11
  			{
  				m_deviceCtx->Flush();
  				m_deviceCtx->ClearState();
@@ -139,7 +139,7 @@ index 7cf77c9d8..bb277b9ed 100644
  				m_dxgi.trim();
  				suspend(m_device);
  				m_reset |= BGFX_RESET_SUSPEND;
-@@ -2662,6 +2746,11 @@ namespace bgfx { namespace d3d11
+@@ -2656,6 +2740,11 @@ namespace bgfx { namespace d3d11
  
  				m_deviceCtx->Flush();
  				m_deviceCtx->ClearState();
@@ -151,7 +151,7 @@ index 7cf77c9d8..bb277b9ed 100644
  
  				if (mainFrameBuffer().isSwapChain() )
  				{
-@@ -2756,17 +2845,166 @@ namespace bgfx { namespace d3d11
+@@ -2750,17 +2839,166 @@ namespace bgfx { namespace d3d11
  #endif // BX_PLATFORM_WINRT
  		}
  
@@ -319,7 +319,7 @@ index 7cf77c9d8..bb277b9ed 100644
  				m_fsChanges = 0;
  			}
  		}
-@@ -2898,6 +3136,16 @@ namespace bgfx { namespace d3d11
+@@ -2892,6 +3130,16 @@ namespace bgfx { namespace d3d11
  
  		void setInputLayout(uint8_t _numStreams, const VertexLayout** _layouts, const ProgramD3D11& _program, uint16_t _numInstanceData)
  		{
@@ -336,7 +336,7 @@ index 7cf77c9d8..bb277b9ed 100644
  			bx::HashMurmur2A murmur;
  			murmur.begin();
  			murmur.add(_numInstanceData);
-@@ -3010,7 +3258,25 @@ namespace bgfx { namespace d3d11
+@@ -3004,7 +3252,25 @@ namespace bgfx { namespace d3d11
  				m_inputLayoutCache.add(layoutHash, inputLayout);
  			}
  
@@ -362,7 +362,7 @@ index 7cf77c9d8..bb277b9ed 100644
  		}
  
  		void setInputLayout(const VertexLayout& _layout, const ProgramD3D11& _program, uint16_t _numInstanceData)
-@@ -3146,7 +3412,25 @@ namespace bgfx { namespace d3d11
+@@ -3176,7 +3442,25 @@ namespace bgfx { namespace d3d11
  				blendFactor[3] = ( (_rgba    )&0xff)/255.0f;
  			}
  
@@ -388,7 +388,7 @@ index 7cf77c9d8..bb277b9ed 100644
  		}
  
  		void setDepthStencilState(uint64_t _state, uint64_t _stencil = 0)
-@@ -3198,7 +3482,17 @@ namespace bgfx { namespace d3d11
+@@ -3228,7 +3512,17 @@ namespace bgfx { namespace d3d11
  				m_depthStencilStateCache.add(hash, dss);
  			}
  
@@ -406,7 +406,7 @@ index 7cf77c9d8..bb277b9ed 100644
  		}
  
  		void setDebugWireframe(bool _wireframe)
-@@ -3207,6 +3501,9 @@ namespace bgfx { namespace d3d11
+@@ -3237,6 +3531,9 @@ namespace bgfx { namespace d3d11
  			{
  				m_wireframe = _wireframe;
  				m_rasterizerStateCache.invalidate();
@@ -416,7 +416,7 @@ index 7cf77c9d8..bb277b9ed 100644
  			}
  		}
  
-@@ -3287,7 +3584,15 @@ namespace bgfx { namespace d3d11
+@@ -3317,7 +3614,15 @@ namespace bgfx { namespace d3d11
  				m_rasterizerStateCache.add(key, rs);
  			}
  
@@ -432,7 +432,7 @@ index 7cf77c9d8..bb277b9ed 100644
  		}
  
  		ID3D11SamplerState* getSamplerState(uint32_t _flags, const float _rgba[4], uint8_t _lodMin = 0, uint8_t _lodMax = UINT8_MAX)
-@@ -3416,8 +3721,18 @@ namespace bgfx { namespace d3d11
+@@ -3446,8 +3751,18 @@ namespace bgfx { namespace d3d11
  
  			ID3D11DeviceContext* deviceCtx = m_deviceCtx;
  
@@ -451,7 +451,7 @@ index 7cf77c9d8..bb277b9ed 100644
  
  			if (m_featureLevel > D3D_FEATURE_LEVEL_11_0)
  			{
-@@ -3432,8 +3747,47 @@ namespace bgfx { namespace d3d11
+@@ -3462,8 +3777,47 @@ namespace bgfx { namespace d3d11
  					);
  			}
  
@@ -499,7 +499,7 @@ index 7cf77c9d8..bb277b9ed 100644
  		}
  
  		void invalidateTextureStage()
-@@ -4006,6 +4360,9 @@ namespace bgfx { namespace d3d11
+@@ -4036,6 +4390,9 @@ namespace bgfx { namespace d3d11
  			deviceCtx->OMSetRenderTargets(BX_COUNTOF(rtv), rtv, dsv);
  			deviceCtx->IASetInputLayout(inputLayout);
  			deviceCtx->IASetPrimitiveTopology(topology);
@@ -509,7 +509,7 @@ index 7cf77c9d8..bb277b9ed 100644
  
  			for (uint32_t ii = 0; ii < BX_COUNTOF(rtv); ++ii)
  			{
-@@ -4182,6 +4539,9 @@ namespace bgfx { namespace d3d11
+@@ -4230,6 +4587,9 @@ namespace bgfx { namespace d3d11
  
  				deviceCtx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
  				deviceCtx->Draw(4, 0);
@@ -519,7 +519,7 @@ index 7cf77c9d8..bb277b9ed 100644
  			}
  		}
  
-@@ -4349,6 +4709,49 @@ namespace bgfx { namespace d3d11
+@@ -4397,6 +4757,49 @@ namespace bgfx { namespace d3d11
  		uint32_t m_vsChanges;
  		uint32_t m_fsChanges;
  
@@ -569,7 +569,7 @@ index 7cf77c9d8..bb277b9ed 100644
  		int64_t m_presentElapsed;
  		FrameBufferHandle m_fbh;
  		bool m_rtMsaa;
-@@ -4769,6 +5172,7 @@ namespace bgfx { namespace d3d11
+@@ -4816,6 +5219,7 @@ namespace bgfx { namespace d3d11
  
  		m_numPredefined = 0;
  		m_numUniforms = count;
@@ -577,7 +577,7 @@ index 7cf77c9d8..bb277b9ed 100644
  
  		BX_TRACE("%s Shader consts %d"
  			, getShaderTypeName(magic)
-@@ -4846,6 +5250,7 @@ namespace bgfx { namespace d3d11
+@@ -4893,6 +5297,7 @@ namespace bgfx { namespace d3d11
  				else
  				{
  					kind = "sampler";
@@ -585,7 +585,7 @@ index 7cf77c9d8..bb277b9ed 100644
  
  					if (regIndex < BX_COUNTOF(m_textureDimension) )
  					{
-@@ -7584,6 +7989,10 @@ namespace bgfx { namespace d3d11
+@@ -7646,6 +8051,10 @@ namespace bgfx { namespace d3d11
  
  		bool wasCompute     = false;
  		bool viewHasScissor = false;
@@ -596,7 +596,7 @@ index 7cf77c9d8..bb277b9ed 100644
  		uint64_t stateMask  = UINT64_MAX;
  		Rect viewScissorRect;
  		viewScissorRect.clear();
-@@ -7706,6 +8115,12 @@ namespace bgfx { namespace d3d11
+@@ -7770,6 +8179,12 @@ namespace bgfx { namespace d3d11
  
  						deviceCtx->VSSetSamplers(0, maxTextureSamplers, s_zero.m_sampler);
  						deviceCtx->PSSetSamplers(0, maxTextureSamplers, s_zero.m_sampler);
@@ -609,7 +609,7 @@ index 7cf77c9d8..bb277b9ed 100644
  					}
  
  					const RenderCompute& compute = renderItem.compute;
-@@ -7746,7 +8161,7 @@ namespace bgfx { namespace d3d11
+@@ -7810,7 +8225,7 @@ namespace bgfx { namespace d3d11
  						if (constantsChanged
  						||  program.m_numPredefined > 0)
  						{
@@ -618,7 +618,7 @@ index 7cf77c9d8..bb277b9ed 100644
  						}
  					}
  					BX_UNUSED(programChanged);
-@@ -8032,6 +8447,11 @@ namespace bgfx { namespace d3d11
+@@ -8098,6 +8513,11 @@ namespace bgfx { namespace d3d11
  				}
  
  				bool programChanged = false;
@@ -630,7 +630,7 @@ index 7cf77c9d8..bb277b9ed 100644
  				bool constantsChanged = draw.m_uniformBegin < draw.m_uniformEnd;
  				rendererUpdateUniforms(this, _render->m_uniformBuffer[draw.m_uniformIdx], draw.m_uniformBegin, draw.m_uniformEnd);
  
-@@ -8043,8 +8463,23 @@ namespace bgfx { namespace d3d11
+@@ -8109,8 +8529,23 @@ namespace bgfx { namespace d3d11
  					{
  						m_currentProgram = NULL;
  
@@ -654,7 +654,7 @@ index 7cf77c9d8..bb277b9ed 100644
  					}
  					else
  					{
-@@ -8052,6 +8487,35 @@ namespace bgfx { namespace d3d11
+@@ -8118,6 +8553,35 @@ namespace bgfx { namespace d3d11
  						m_currentProgram = &program;
  
  						const ShaderD3D11* vsh = program.m_vsh;
@@ -690,7 +690,7 @@ index 7cf77c9d8..bb277b9ed 100644
  						deviceCtx->VSSetShader(vsh->m_vertexShader, NULL, 0);
  						deviceCtx->VSSetConstantBuffers(0, 1, &vsh->m_buffer);
  
-@@ -8065,6 +8529,7 @@ namespace bgfx { namespace d3d11
+@@ -8131,6 +8595,7 @@ namespace bgfx { namespace d3d11
  						{
  							deviceCtx->PSSetShader(NULL, NULL, 0);
  						}
@@ -698,7 +698,7 @@ index 7cf77c9d8..bb277b9ed 100644
  					}
  
  					programChanged =
-@@ -8075,6 +8540,26 @@ namespace bgfx { namespace d3d11
+@@ -8141,6 +8606,26 @@ namespace bgfx { namespace d3d11
  				{
  					ProgramD3D11& program = m_program[currentProgram.idx];
  
@@ -725,7 +725,7 @@ index 7cf77c9d8..bb277b9ed 100644
  					if (constantsChanged)
  					{
  						UniformBuffer* vcb = program.m_vsh->m_constantBuffer;
-@@ -8092,6 +8577,7 @@ namespace bgfx { namespace d3d11
+@@ -8158,6 +8643,7 @@ namespace bgfx { namespace d3d11
  							}
  						}
  					}
@@ -733,7 +733,7 @@ index 7cf77c9d8..bb277b9ed 100644
  
  					viewState.setPredefined<4>(this, view, *renderView, program, _render, draw);
  
-@@ -8108,6 +8594,36 @@ namespace bgfx { namespace d3d11
+@@ -8174,6 +8660,36 @@ namespace bgfx { namespace d3d11
  					{
  						const Binding& bind = renderBind.m_bind[stage];
  						Binding& current = currentBind.m_bind[stage];
@@ -770,7 +770,7 @@ index 7cf77c9d8..bb277b9ed 100644
  						if (current.m_idx          != bind.m_idx
  						||  current.m_type         != bind.m_type
  						||  current.m_samplerFlags != bind.m_samplerFlags
-@@ -8116,6 +8632,7 @@ namespace bgfx { namespace d3d11
+@@ -8182,6 +8698,7 @@ namespace bgfx { namespace d3d11
  						||  current.m_firstMip     != bind.m_firstMip
  						||  current.m_numMips      != bind.m_numMips
  						||  programChanged)
@@ -778,7 +778,7 @@ index 7cf77c9d8..bb277b9ed 100644
  						{
  							ID3D11UnorderedAccessView* const uav     = m_textureStage.m_uav[stage];
  							ID3D11ShaderResourceView*  const srv     = m_textureStage.m_srv[stage];
-@@ -8212,8 +8729,14 @@ namespace bgfx { namespace d3d11
+@@ -8278,8 +8795,14 @@ namespace bgfx { namespace d3d11
  
  				bool vertexStreamChanged = hasVertexStreamChanged(currentState, draw);
  
@@ -793,7 +793,7 @@ index 7cf77c9d8..bb277b9ed 100644
  				{
  					currentState.m_streamMask             = draw.m_streamMask;
  					currentState.m_instanceDataBuffer.idx = draw.m_instanceDataBuffer.idx;
-@@ -8266,6 +8789,46 @@ namespace bgfx { namespace d3d11
+@@ -8332,6 +8855,46 @@ namespace bgfx { namespace d3d11
  
  					if (0 < numStreams)
  					{
@@ -840,7 +840,7 @@ index 7cf77c9d8..bb277b9ed 100644
  						deviceCtx->IASetVertexBuffers(0, numStreams, buffers, strides, offsets);
  
  						if (isValid(draw.m_instanceDataBuffer) )
-@@ -8281,10 +8844,14 @@ namespace bgfx { namespace d3d11
+@@ -8347,10 +8910,14 @@ namespace bgfx { namespace d3d11
  							deviceCtx->IASetVertexBuffers(numStreams, 1, s_zero.m_buffer, s_zero.m_zero, s_zero.m_zero);
  							setInputLayout(numStreams, layouts, m_program[currentProgram.idx], 0);
  						}
@@ -855,7 +855,7 @@ index 7cf77c9d8..bb277b9ed 100644
  
  						if (isValid(draw.m_instanceDataBuffer) )
  						{
-@@ -8296,7 +8863,16 @@ namespace bgfx { namespace d3d11
+@@ -8362,7 +8929,16 @@ namespace bgfx { namespace d3d11
  						}
  						else
  						{
@@ -873,7 +873,7 @@ index 7cf77c9d8..bb277b9ed 100644
  					}
  				}
 diff --git a/src/renderer_d3d11.h b/src/renderer_d3d11.h
-index 78e0d4ab0..d8677159e 100644
+index 1540e2a..d07fb34 100644
 --- a/src/renderer_d3d11.h
 +++ b/src/renderer_d3d11.h
 @@ -165,6 +165,7 @@ namespace bgfx { namespace d3d11
