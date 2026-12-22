@@ -37,6 +37,7 @@ through functions only that stand-in has) */
 #include "halo_ui_pointer.h"
 #include "ui_point.h"
 #include "port_config.h"
+#include "title_overrides.h"
 #include "thread_stop.h"
 #include "xgpu_tone_map.h"
 #include "modern_lighting.h"
@@ -77,6 +78,7 @@ static BOOL bg_initialize(void);
 /* (HALO_BGFX_SHADER_CHECK: d3d8_bgfx_check.inl) */
 static void bg_shader_check_if_asked(void);
 static BOOL bg_active(void);
+static const char *bg_backend_folder(void);
 static BOOL bg_anti_alias_prepare(BOOL smaa);
 static void bg_anti_alias(BOOL smaa, short x0, short y0, short x1, short y1);
 static void bg_draw_vertices(D3DPRIMITIVETYPE type, unsigned long start, unsigned long count);
@@ -84,6 +86,7 @@ static void bg_draw_indexed(D3DPRIMITIVETYPE type, unsigned long count, const WO
 static void bg_draw_immediate(D3DPRIMITIVETYPE type, unsigned long count);
 static void bg_clear(DWORD count, const D3DRECT *rectangles, DWORD flags, D3DCOLOR color, float z, DWORD stencil);
 static void bg_present(void);
+static void bg_draw_picture(const unsigned char *rgba, long width, long height);
 static void bg_frame_account(char *text, size_t size);
 static void bg_mcc_texture_forget(const DWORD *resource);
 static void bg_visibility_begin(void);
@@ -737,6 +740,22 @@ long halo_shadow_map_scale(void)
 void halo_screen_ui_offset(unsigned char centered)
 {
 	ui_offset = centered ? (halo_screen_width() - 640) / 2 : 0;
+}
+
+long halo_screen_ui_view_offset(long view_width)
+{
+	long width = halo_screen_width();
+
+	if (width <= 640)
+		return 0;
+	if (view_width <= 0 || view_width >= width)
+		return (width - 640) / 2;
+	return (width - 640) * view_width / width / 2;
+}
+
+void halo_screen_ui_offset_view(long view_width)
+{
+	ui_offset = halo_screen_ui_view_offset(view_width);
 }
 
 /* ---------- state the XDK header's inline functions read and write */
@@ -2829,7 +2848,7 @@ HRESULT WINAPI Direct3D_CreateDevice(UINT adapter, D3DDEVTYPE device_type, void 
 		backends, and the game stops, before any window: CI's check) */
 		bg_shader_check_if_asked();
 #endif
-		/* (the dedicated server and a probe draw nothing: server/src) */
+		/* (the dedicated server and a probe draw nothing: port/linux/host) */
 		if (!config_boolean("debug.null_renderer") &&
 #ifdef HALO_GAME_BROWSER
 			!browser_headless() &&
@@ -3011,6 +3030,27 @@ int halo_ui_pointer_update(int menus_active, struct halo_ui_pointer *pointer)
 	return 1;
 }
 
+const char *xgpu_renderer_word(void)
+{
+#ifdef HALO_BGFX
+	if (bg_active())
+	{
+		const char *backend = bg_backend_folder();
+
+		return !strcmp(backend, "gl") ? "bgfx-gl" : backend;
+	}
+#endif
+#ifdef HALO_VULKAN
+	if (vk_active())
+		return "native-vulkan";
+#endif
+#ifdef HALO_CONSOLE_NATIVE_RENDERER
+	if (cr_active())
+		return "native";
+#endif
+	return "opengl";
+}
+
 /* takes up the display's shape and resolution, or the window's, if they
 have changed; between frames, since the game's layout and the targets must
 agree for a whole frame. Returns the width the game draws. */
@@ -3019,6 +3059,9 @@ long halo_screen_commit(void)
 	long width;
 	float scale[2];
 
+	/* (the settings a title needs different on this renderer, for the
+	session: title_overrides.c's table, read below as the player's are) */
+	title_overrides_update(xgpu_renderer_word());
 	/* (display.anti_aliasing, as Settings or config.toml has it now:
 	supersampling changes the scale below) */
 	anti_aliasing_read();
@@ -3237,9 +3280,13 @@ void WINAPI D3DDevice_BeginVisibilityTest(void)
 
 		device.counter_next = (device.counter_next + 1) % VISIBILITY_TEST_SLOTS;
 		device.counter_active = device.counter_next;
+		/* (zeroed in the command stream, before this test's draws and after
+		the slot's last ones: not through host_gl_buffer_write's
+		unsynchronized mapping, whose write the CPU makes at once, which
+		some drivers (#2472) lose under the counts their GPU still holds) */
 		glBindBuffer(GL_ATOMIC_COUNTER_BUFFER, device.visibility_counters);
-		host_gl_buffer_write(GL_ATOMIC_COUNTER_BUFFER, (unsigned int)(device.counter_active * sizeof(GLuint)),
-			sizeof(zero), &zero);
+		glBufferSubData(GL_ATOMIC_COUNTER_BUFFER, (GLintptr)(device.counter_active * sizeof(GLuint)), sizeof(zero),
+			&zero);
 		glBindBuffer(GL_ATOMIC_COUNTER_BUFFER, 0);
 		return;
 	}
@@ -5982,13 +6029,14 @@ static void draw_list_finish(BOOL empty)
 /* Mesa's GL thread queues a glBufferSubData of up to 8 KB; a larger one
 first waits for everything queued before it to have run. The same bytes in
 pieces are queued (all but the largest, as a map loads, which would be
-thousands; Android's GL has no such thread). */
+thousands; Android's GL has no such thread, and neither has a console's
+GL layer, where every piece is a flush of its own). */
 #define BUFFER_UPLOAD_PIECE 4096
 #define BUFFER_UPLOAD_PIECES_MAXIMUM 16
 
 static void buffer_upload(GLenum target, unsigned long offset, unsigned long size, const void *data)
 {
-#ifndef HALO_GL_ES
+#if !defined(HALO_GL_ES) && !defined(HALO_CONSOLE_GL_LAYER) && !defined(HALO_CONSOLE_GLES2)
 	if (size <= BUFFER_UPLOAD_PIECE * BUFFER_UPLOAD_PIECES_MAXIMUM)
 	{
 		const unsigned char *bytes = data;
@@ -7603,15 +7651,22 @@ static void write_screenshot_from(const char *name, unsigned long width, unsigne
 	file = fopen(path, "wb");
 	if (file)
 	{
-		*(unsigned int *)(header + 2) = (unsigned int)(54 + image_size);
-		*(unsigned int *)(header + 10) = 54;
-		*(unsigned int *)(header + 14) = 40;
-		*(int *)(header + 18) = (int)width;
-		/* (rows in the order read: negative from the top) */
-		*(int *)(header + 22) = top_down ? -(int)height : (int)height;
-		*(unsigned short *)(header + 26) = 1;
-		*(unsigned short *)(header + 28) = 32;
-		*(unsigned int *)(header + 34) = (unsigned int)image_size;
+		/* (the file's words are little-endian on every machine, so each is
+		stored a byte at a time) */
+		unsigned int words[][2] = {
+			{ 2, (unsigned int)(54 + image_size) }, { 10, 54 }, { 14, 40 }, { 18, (unsigned int)width },
+			/* (rows in the order read: negative from the top) */
+			{ 22, top_down ? 0u - (unsigned int)height : (unsigned int)height },
+			{ 26, 1 | 32u << 16 }, { 34, (unsigned int)image_size } };
+		size_t word;
+
+		for (word = 0; word < sizeof(words) / sizeof(words[0]); word++)
+		{
+			header[words[word][0]] = (unsigned char)words[word][1];
+			header[words[word][0] + 1] = (unsigned char)(words[word][1] >> 8);
+			header[words[word][0] + 2] = (unsigned char)(words[word][1] >> 16);
+			header[words[word][0] + 3] = (unsigned char)(words[word][1] >> 24);
+		}
 		fwrite(header, 1, sizeof(header), file);
 		for (row = 0; row < height; row++)
 			fwrite(pixels + row * width * 4, 1, width * 4, file);
@@ -7757,6 +7812,15 @@ void halo_draw_picture(const unsigned char *rgba, long width, long height)
 	static long texture_width, texture_height;
 	struct render_target_entry *back_buffer;
 
+#ifdef HALO_BGFX
+	/* (bgfx's back buffer is its own: d3d8_bgfx.inl, game issue #2614) */
+	if (bg_active())
+	{
+		if (rgba && width > 0 && height > 0)
+			bg_draw_picture(rgba, width, height);
+		return;
+	}
+#endif
 	if (!device.gl_ready || !rgba || width <= 0 || height <= 0)
 		return;
 	back_buffer = render_target_get(&device.back_buffer);
@@ -8369,9 +8433,17 @@ void WINAPI D3DDevice_Present(CONST RECT *source_rectangle, CONST RECT *destinat
 			unsigned long test;
 
 			/* the GPU has passed that frame's fence: its copy is complete,
-			and the slot is free for this frame's tests */
-			host_gl_read_buffer(device.counter_snapshots[ring], 0, VISIBILITY_TEST_SLOTS * sizeof(GLuint),
-				device.counter_values);
+			and the slot is free for this frame's tests. A driver that
+			won't map the copy (#2472: the counts all 0, no lens flares or
+			light glows) counts with the queries from now on, as an ES 3.0
+			GPU does: whether any pixel passed */
+			if (!host_gl_read_buffer(device.counter_snapshots[ring], 0, VISIBILITY_TEST_SLOTS * sizeof(GLuint),
+				device.counter_values))
+			{
+				platform_log("GPU: the visibility counts can't be read back; lens flares use queries");
+				xgpu_capabilities.atomic_counters = FALSE;
+				memset(device.ring_test_count, 0, sizeof(device.ring_test_count));
+			}
 			for (test = 0; test < device.ring_test_count[ring]; test++)
 			{
 				device.visibility_latest[device.ring_tests[ring][test][0]] = visibility_unscaled(

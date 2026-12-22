@@ -337,8 +337,9 @@ says so in the log. Android asks too, in the same box */
 out at OpenGL) is asked about bgfx, unless bgfx has drawn with it already:
 a bgfx tester build (HALO_BGFX_TESTER), whose default bgfx was, leaves its
 shader cache (d3d8_bgfx.inl's bg_cache_start, cache/bgfx). That player has
-been on bgfx all along, so nothing changes and nothing is asked: the file
-follows bgfx. "Keep mine" writing OpenGL there would change their renderer */
+been on bgfx all along, so nothing is asked: the file follows bgfx's default
+(on Windows Direct3D 12 now, in place of the tester builds' Vulkan). "Keep
+mine" writing OpenGL there would change their renderer */
 static void new_defaults_renderer_unchanged(void)
 {
 	char path[1100];
@@ -462,6 +463,20 @@ static void data_check_maps(void)
 #ifdef HALO_METAL_ASK
 	metal_testing_offer(quiet);
 #endif
+	/* port: a game in its own folder (assets_<game>/maps, xbox_files.c's
+	platform_game_assets_game) chosen by game.pack_menus plays from its own
+	ui.map: Halo's Xbox maps are not needed */
+	{
+		const char *pack = config_string("game.pack_menus");
+		char game[64];
+
+		if (pack && pack[0] && platform_game_assets_present(pack, game, sizeof(game)))
+		{
+			platform_log("maps folder: game.pack_menus \"%s\" plays from assets_%s/maps: Halo's maps not needed",
+				pack, game);
+			return;
+		}
+	}
 	platform_maps_folder_check(&maps);
 	snprintf(where, sizeof(where),
 		"Put the Xbox maps from your Halo: Combat Evolved disc image in %s. "
@@ -542,7 +557,13 @@ static void data_check_maps(void)
 }
 #endif
 
-#if !defined(_WIN32) && !defined(HALO_ANDROID)
+/* (Android's native 64-bit build too: posix_crash.c chains with its Java
+runtime's handlers. Not the 32-bit guest build's) */
+#if !defined(_WIN32) && (!defined(HALO_ANDROID) || defined(HALO_64BIT))
+#define PLATFORM_CRASH_REPORTS 1
+#endif
+
+#ifdef PLATFORM_CRASH_REPORTS
 /* crash reports (posix_crash.c; Windows's are win32_crash.c's): the handler
 for this run's crashes, then the reports earlier ones left, sent, deleted or
 asked about as crash_reports.upload says */
@@ -554,8 +575,8 @@ static void crash_reports_start(void)
 	};
 	static const char text[] =
 		"Chupathingy crashed the last time it ran.\n\n"
-		"Send crash reports to the developers?\n\n"
-		"A report holds the game's version, where it crashed and the end of debug.txt, with IP addresses "
+		"Send crash reports to the Chupathingy team?\n\n"
+		"A report holds Chupathingy's version, where it crashed and the end of the log, with IP addresses "
 		"removed.\n\n"
 		"Yes sends this report and later ones. No never sends one.";
 	SDL_MessageBoxData question = { SDL_MESSAGEBOX_WARNING, NULL, "Chupathingy crashed", text, 2, buttons, NULL };
@@ -581,6 +602,13 @@ static void crash_reports_start(void)
 	if (!strcmp(consent, "no"))
 	{
 		posix_crash_discard();
+		return;
+	}
+	/* (internet play off, network.online: the reports wait for a run with it
+	on, and nobody is asked) */
+	if (!config_boolean("network.online"))
+	{
+		platform_log("crash report: %d waiting (internet play is off)", pending);
 		return;
 	}
 	if (strcmp(consent, "yes"))
@@ -784,10 +812,21 @@ BOOL platform_sdl_initialize(void)
 	/* touching the screen must not aim or fire (the mouse drives the
 	controller emulation in xinput_sdl.c) */
 	SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+	/* input.raw_hid: USB controllers read by SDL's own drivers (HIDAPI)
+	instead of through Android's input system, at the controller's own
+	rate. SDL leaves this off on Android because Android asks the player
+	for each controller and the game then holds it; with it on, SDL's Java
+	side (HIDDeviceManager) asks for the USB controllers its drivers know
+	(Xbox, PlayStation, Switch Pro, 8BitDo and others) as they are opened,
+	and Bluetooth stays as it was. SDL's src/hidapi/android and
+	HIDDeviceManager.java are the reference for this path. (before
+	SDL_Init: the joystick subsystem reads it as it starts) */
+	if (config_boolean("input.raw_hid"))
+		SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "1");
 #endif
 #ifdef HALO_GAME_BROWSER
 	/* the dedicated server and a probe play no sound and need no display
-	(server/src) */
+	(port/linux/host) */
 	if (browser_headless())
 	{
 		SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
@@ -856,6 +895,9 @@ BOOL platform_sdl_initialize(void)
 	/* (the desktop's are moved from data_check_maps) */
 	new_defaults_offer(platform_run_is_quiet());
 	old_map_folders_offer(TRUE);
+#ifdef PLATFORM_CRASH_REPORTS
+	crash_reports_start();
+#endif
 #endif
 	/* (the legacy table: a newer one fetched meanwhile) */
 	delta_legacy_start();
@@ -1426,14 +1468,16 @@ int halo_interpolation_enabled(void)
 	if (read_at != config_changes())
 	{
 		read_at = config_changes();
-		enabled = config_boolean("display.interpolation");
+		/* (FRAME RATE's: 30 the game's own frames, any other smooth; an
+		older file's display.interpolation while it isn't set) */
+		enabled = config_interpolation();
 	}
 	return enabled;
 }
 
 #ifndef HALO_ANDROID
-/* the display mode (display.mode, else display.fullscreen's: borderless or
-the window) */
+/* the display mode (port_config.c's config_display_mode: display.mode, or
+an older file's display.fullscreen) */
 enum
 {
 	_display_mode_windowed = 0,
@@ -1443,15 +1487,11 @@ enum
 
 static int platform_display_mode(void)
 {
-	const char *mode = config_string("display.mode");
+	const char *mode = config_display_mode();
 
-	if (!SDL_strcasecmp(mode, "fullscreen"))
+	if (!strcmp(mode, "fullscreen"))
 		return _display_mode_fullscreen;
-	if (!SDL_strcasecmp(mode, "borderless"))
-		return _display_mode_borderless;
-	if (!SDL_strcasecmp(mode, "windowed"))
-		return _display_mode_windowed;
-	return config_boolean("display.fullscreen") ? _display_mode_borderless : _display_mode_windowed;
+	return !strcmp(mode, "borderless") ? _display_mode_borderless : _display_mode_windowed;
 }
 
 /* whether the window opens fullscreen (either kind), never when it is
@@ -1480,16 +1520,17 @@ static void platform_resolution_setting(long *width, long *height)
 		*width = *height = 0;
 }
 
-/* the window's size (display.window_size), else the Xbox's 640x480 times
-display.window_scale, as older versions set it */
+/* the window's size (port_config.c's config_window_size: display.window_size,
+or an older file's display.window_scale) */
 static void platform_window_size_setting(long *width, long *height)
 {
-	long scale = config_integer("display.window_scale");
+	char size[48];
 
-	if (!platform_size_parse(config_string("display.window_size"), width, height))
+	config_window_size(size, sizeof(size));
+	if (!platform_size_parse(size, width, height))
 	{
-		*width = 640 * (scale < 1 ? 1 : scale);
-		*height = 480 * (scale < 1 ? 1 : scale);
+		*width = 1280;
+		*height = 960;
 	}
 }
 
@@ -1509,7 +1550,7 @@ static BOOL platform_display_size(SDL_DisplayID display, long *width, long *heig
 on an X server's own display; not on Wayland or XWayland (whose modes are
 emulated, the display's own kept), nor under gamescope, nor on the Mac,
 iOS or Android, whose displays stay at their own rate */
-static BOOL platform_refresh_rates_settable(void)
+int platform_refresh_rates_settable(void)
 {
 #if defined(HALO_ANDROID) || defined(__APPLE__)
 	return FALSE;
@@ -2089,8 +2130,8 @@ static void platform_vulkan_offer(void)
 		{ SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Not now" },
 	};
 	SDL_MessageBoxData question = { SDL_MESSAGEBOX_INFORMATION, NULL, "Chupathingy: renderer",
-		"Vulkan didn't start. The game is using OpenGL ES for now.\n\n"
-		"Switch to OpenGL ES for good? You can change it later in config.toml.",
+		"Vulkan didn't start. Chupathingy is using OpenGL ES for now.\n\n"
+		"Switch to OpenGL ES for good? You can change it later on the RENDERER row of the display settings.",
 		2, renderer_buttons, NULL };
 	char driver_text[400];
 	BOOL renderer = platform_vulkan_offer_pending, driver = platform_vulkan_driver_offer_pending;
@@ -2102,8 +2143,8 @@ static void platform_vulkan_offer(void)
 	if (driver)
 	{
 		snprintf(driver_text, sizeof(driver_text),
-			"The Vulkan driver %s didn't start last time. The game is using the phone's own driver for now.\n\n"
-			"Use the phone's driver for good? You can change it later in config.toml.",
+			"The Vulkan driver %s didn't start last time. Chupathingy is using the phone's own driver for now.\n\n"
+			"Use the phone's driver for good?",
 			platform_vulkan_driver_skipped);
 		question.message = driver_text;
 		question.buttons = driver_buttons;
@@ -2210,8 +2251,15 @@ static int platform_interval_wanted = -1;
 
 /* the display's refresh rate, 0 where it is not known; read again after a
 display event (platform_refresh_rate_forget) or once a second, since under
-gamescope it is known only after the window is shown */
-#ifndef HALO_ANDROID
+gamescope it is known only after the window is shown. Android's native
+build's SDL knows it too (the 32-bit guest's doesn't); a phone's can change
+as it plays (an LTPO display's mode, the battery saver), which the second's
+reading follows */
+#if !defined(HALO_ANDROID) || defined(HALO_64BIT)
+#define PLATFORM_REFRESH_RATE_KNOWN 1
+#endif
+
+#ifdef PLATFORM_REFRESH_RATE_KNOWN
 static float platform_refresh_rate_value;
 static Uint64 platform_refresh_rate_read_at;
 static BOOL platform_refresh_rate_known;
@@ -2224,15 +2272,22 @@ static void platform_refresh_rate_forget(void)
 
 static float platform_refresh_rate(void)
 {
-#ifndef HALO_ANDROID
+#ifdef PLATFORM_REFRESH_RATE_KNOWN
 	Uint64 now = SDL_GetTicks();
 
 	if (!platform_refresh_rate_known || now - platform_refresh_rate_read_at >= 1000)
 	{
 		SDL_DisplayID display = platform_window ? SDL_GetDisplayForWindow(platform_window) : 0;
 		const SDL_DisplayMode *mode = display ? SDL_GetCurrentDisplayMode(display) : NULL;
+		float rate = mode && mode->refresh_rate > 0.0f ? mode->refresh_rate : 0.0f;
 
-		platform_refresh_rate_value = mode && mode->refresh_rate > 0.0f ? mode->refresh_rate : 0.0f;
+#ifdef HALO_ANDROID
+		/* (a phone's changes: said as they come, for a report of frames
+		held wrong) */
+		if (rate != platform_refresh_rate_value || !platform_refresh_rate_known)
+			platform_log("display: refresh rate %.2f Hz", (double)rate);
+#endif
+		platform_refresh_rate_value = rate;
 		platform_refresh_rate_read_at = now;
 		platform_refresh_rate_known = TRUE;
 	}
@@ -2245,7 +2300,8 @@ static float platform_refresh_rate(void)
 /* with V-Sync on, the rate display.max_fps holds the frames to: a limit
 under the display's refresh rate (60 at 120 Hz, #1675), 0 for the display's
 own (AUTO, NONE, or a limit at or over the refresh rate). The Android
-guest's SDL knows no refresh rate: 60, as AUTO takes it */
+guest's SDL knows no refresh rate (nor does a phone that doesn't say): 60,
+as AUTO takes it */
 static float platform_vsync_held_rate(long maximum)
 {
 	float refresh = platform_refresh_rate();
@@ -2406,7 +2462,11 @@ static int platform_swap_interval(int vsync, long maximum)
 		float held = platform_vsync_held_rate(maximum);
 		const char *video = SDL_GetCurrentVideoDriver();
 
-		if (held > 0.0f && !platform_present_adaptive() && !(video && !strcmp(video, "wayland")))
+		/* (nor on Android: a phone's display can drop from 120 Hz to 60
+		as it plays, and 2 refreshes a frame would then be 30 frames a
+		second; the clock holds 60 at any rate) */
+		if (held > 0.0f && !platform_present_adaptive() && !(video && !strcmp(video, "wayland")) &&
+			!(video && !strcmp(video, "android")))
 		{
 			float refresh = platform_refresh_rate();
 			int whole;
@@ -2567,6 +2627,19 @@ static void platform_renderer_record_clear(void)
 		return;
 	if (remove(path) == 0)
 		platform_log("bgfx: display.renderer changed, so every bgfx backend left out is tried again");
+}
+#endif
+
+#ifdef HALO_ARK
+/* Project Ark (port/linux/game/ark_mode.c): which of its games is picked,
+asked once the window is up and the launcher has applied this run's mode
+(--mode, launcher.mode, a Play list pick), so the log says so before
+anything loads. ark_mode_game keeps its first answer for the run */
+static void platform_ark_game_logged(void)
+{
+	int ark_mode_game(void);
+
+	ark_mode_game();
 }
 #endif
 
@@ -2760,6 +2833,9 @@ BOOL platform_video_initialize(unsigned long width, unsigned long height)
 	{
 		platform_event_thread = SDL_GetCurrentThreadID();
 		platform_log("renderer: vulkan (the window is made; the backend starts with the device)");
+#ifdef HALO_ARK
+		platform_ark_game_logged();
+#endif
 		return TRUE;
 	}
 #endif
@@ -2772,6 +2848,9 @@ BOOL platform_video_initialize(unsigned long width, unsigned long height)
 #ifdef HALO_LAUNCHER
 		/* (the launcher starts bgfx itself to draw: xgpu_bgfx_launcher_frame) */
 		launcher_at_start();
+#endif
+#ifdef HALO_ARK
+		platform_ark_game_logged();
 #endif
 		return TRUE;
 	}
@@ -2896,6 +2975,9 @@ BOOL platform_video_initialize(unsigned long width, unsigned long height)
 	/* the launcher, before the game draws or loads anything, when it was
 	asked for (--setup, a key held, the maps not right) */
 	launcher_at_start();
+#endif
+#ifdef HALO_ARK
+	platform_ark_game_logged();
 #endif
 	return TRUE;
 }
@@ -3239,17 +3321,8 @@ graphics driver (or in OBS's hook of it) as the process went down, after
 "window closed". Nothing is drawn after this: the context is released and
 deleted and the window destroyed before the exit. bgfx's window is left to
 the process's end, as its device still draws into it. */
-void platform_exit_window_closed(void)
+void platform_release_window(void)
 {
-#if !defined(_WIN32) && !defined(HALO_ANDROID)
-	/* (a quit under way: the watchdog leaves it to finish) */
-	quit_watchdog_stand_down();
-#endif
-	platform_log("window closed");
-#ifdef HALO_BGFX
-	if (xgpu_bgfx)
-		xgpu_bgfx_closing();
-#endif
 	if (platform_gl_context)
 	{
 		SDL_GL_MakeCurrent(platform_window, NULL);
@@ -3267,6 +3340,20 @@ void platform_exit_window_closed(void)
 		SDL_DestroyWindow(platform_window);
 		platform_window = NULL;
 	}
+}
+
+void platform_exit_window_closed(void)
+{
+#if !defined(_WIN32) && !defined(HALO_ANDROID)
+	/* (a quit under way: the watchdog leaves it to finish) */
+	quit_watchdog_stand_down();
+#endif
+	platform_log("window closed");
+#ifdef HALO_BGFX
+	if (xgpu_bgfx)
+		xgpu_bgfx_closing();
+#endif
+	platform_release_window();
 	exit(EXIT_SUCCESS);
 }
 
@@ -3468,6 +3555,20 @@ static void queue_keystroke(const SDL_KeyboardEvent *event)
 	keystroke->ascii = event->down ? ascii_from_key(event->key, event->mod) : 0;
 	keystroke->flags = flags;
 	keystroke_count++;
+}
+
+void platform_test_key(int scancode, int modifiers, int down)
+{
+	SDL_KeyboardEvent event;
+
+	memset(&event, 0, sizeof(event));
+	event.scancode = (SDL_Scancode)scancode;
+	event.key = SDL_GetKeyFromScancode((SDL_Scancode)scancode, (SDL_Keymod)modifiers, false);
+	event.mod = (SDL_Keymod)modifiers;
+	event.down = down != 0;
+	pthread_mutex_lock(&input_lock);
+	queue_keystroke(&event);
+	pthread_mutex_unlock(&input_lock);
 }
 
 void platform_test_keystroke(int scancode, int modifiers)
@@ -3798,8 +3899,9 @@ static void platform_show_pending_message(void)
 }
 
 /* a bgfx start that did not get going (d3d8_bgfx.inl's bg_initialize): that
-start draws with the next renderer (on Windows Direct3D 11 in Vulkan's
-place, then bgfx's OpenGL, then OpenGL), and the one that did not get going
+start draws with the next renderer (on Windows the next of Direct3D 12,
+Vulkan and Direct3D 11, bgfx_backend_order.h; then bgfx's OpenGL, then
+OpenGL), and the one that did not get going
 stays left out at later starts. Once the game's window is up the player is
 asked whether to switch to what draws now for good (display.renderer), or
 to try the other again at the next start (xgpu_bgfx_try_again). Escape, or
@@ -3864,7 +3966,7 @@ static void platform_opengl_offer(void)
 	}
 	/* (bgfx's OpenGL, "bgfx-gl", is on the RENDERER row too: Switch keeps
 	it, and the question stops) */
-	snprintf(message, sizeof(message), "%s didn't start %s. The game is using %s.\n\n"
+	snprintf(message, sizeof(message), "%s didn't start %s. Chupathingy is using %s.\n\n"
 		"Switch to %s for good, or try %s again at the next start? You can change it later on the RENDERER row "
 		"of the display settings.", failed, earlier ? "at an earlier start" : "last time", name, name, failed);
 	question.message = message;
@@ -4049,7 +4151,7 @@ void platform_pump_events(void)
 	gamepad_pumps++;
 	while (SDL_PollEvent(&event))
 	{
-#ifndef HALO_ANDROID
+#ifdef PLATFORM_REFRESH_RATE_KNOWN
 		/* (the refresh rate read again: frame_interval_ns) */
 		if (event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ||
 			event.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED ||
@@ -4085,7 +4187,7 @@ void platform_pump_events(void)
 				if (!first_quit || now - first_quit > 2000)
 				{
 					first_quit = now;
-					platform_quit_notice("press Command-Q again to quit");
+					platform_quit_notice("Press Command-Q again to quit");
 					break;
 				}
 			}
@@ -4316,30 +4418,39 @@ void platform_pump_events(void)
 			break;
 #endif
 		case SDL_EVENT_GAMEPAD_ADDED:
-#if defined(HALO_ANDROID) && !defined(HALO_IOS)
-			/* (the guest reaches SDL only through host_imports.list, which
-			has no SDL_GetGamepadName) */
+#if defined(HALO_ANDROID) && !defined(HALO_IOS) && !defined(HALO_64BIT)
+			/* (Android's 32-bit guest reaches SDL only through
+			host_imports.list, which has no SDL_GetGamepadName; the native
+			64-bit build has SDL itself) */
 			SDL_OpenGamepad(event.gdevice.which);
 #else
 			{
 				SDL_Gamepad *gamepad = SDL_OpenGamepad(event.gdevice.which);
 
 				/* (which pads the game drives: under Steam Input, Steam's
-				virtual ones, named for the controllers behind them) */
+				virtual ones, named for the controllers behind them; on
+				Android, whether SDL reads it over USB itself, input.raw_hid,
+				which only its own drivers give a path) */
 				if (gamepad)
 				{
 					const char *name = SDL_GetGamepadName(gamepad);
 
+#if defined(HALO_ANDROID) && !defined(HALO_IOS)
+					platform_log("gamepad: %s (%04x:%04x, %s)", name ? name : "(unnamed)",
+						SDL_GetGamepadVendor(gamepad), SDL_GetGamepadProduct(gamepad),
+						SDL_GetGamepadPath(gamepad) ? "USB, SDL's driver" : "Android's input");
+#else
 					platform_log("gamepad: %s", name ? name : "(unnamed)");
+#endif
 				}
 			}
 #endif
 			break;
-#if !defined(HALO_ANDROID) || defined(HALO_IOS)
+#if !defined(HALO_ANDROID) || defined(HALO_IOS) || defined(HALO_64BIT)
 		case SDL_EVENT_GAMEPAD_REMOVED:
 			/* (SDL keeps a gamepad open until it is closed, even once the
 			controller has gone: each one plugged in again was opened anew
-			and the old one never let go. Android's guest has no
+			and the old one never let go. Android's 32-bit guest has no
 			SDL_CloseGamepad in host_imports.list) */
 			{
 				SDL_Gamepad *gamepad = SDL_GetGamepadFromID(event.gdevice.which);

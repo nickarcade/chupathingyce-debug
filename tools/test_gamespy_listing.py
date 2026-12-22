@@ -1,6 +1,6 @@
 """Tests the dedicated server's GameSpy-style status queries and master
-heartbeats (server/platform/gamespy_listing.c) through
-server/tests/gamespy_harness.c, on the loopback address only: the two query
+heartbeats (port/linux/host/gamespy_listing.c) through
+port/linux/host/tests/gamespy_harness.c, on the loopback address only: the two query
 forms Halo Custom Edition 1.0.10's own server answers ("\\basic\\" and QR2's
 FE FD 00), QR2's echo, and the heartbeats and challenge exchange with a
 stand-in master (tools/gamespy_fake_master.py). No test reaches a real
@@ -20,8 +20,8 @@ sys.path.insert(0, str(ROOT))
 from tools.gamespy_fake_master import (  # noqa: E402
     CAPTURED_CHALLENGE, CAPTURED_RESPONSE, FakeMaster, challenge_response, parse_pairs, parse_qr2_sections)
 
-HARNESS_SOURCES = [ROOT / "server" / "tests" / "gamespy_harness.c", ROOT / "server" / "platform" / "gamespy_listing.c",
-                   ROOT / "server" / "platform" / "ce_transport.c", ROOT / "server" / "platform" / "ce_messages.c",
+HARNESS_SOURCES = [ROOT / "port" / "linux" / "host" / "tests" / "gamespy_harness.c", ROOT / "port" / "linux" / "host" / "gamespy_listing.c",
+                   ROOT / "port" / "linux" / "host" / "ce_transport.c", ROOT / "port" / "linux" / "host" / "ce_messages.c",
                    ROOT / "port" / "linux" / "src" / "ce_wire.c"]
 def compiler():
     for name in ("clang", "cc", "gcc"):
@@ -256,6 +256,28 @@ def test_many_players(harness):
         keys, _, rows, _ = parse_qr2_sections(reply[5:])
         assert keys["numplayers"] == "36"
         assert len(rows) == 32
+    finally:
+        started.stop()
+
+
+def test_classic_query_on_a_full_server(harness):
+    # (the classic form is one packet: with more players than fit, the rows
+    # that fit are sent and the reply still ends as it should)
+    started = Server(harness, players=32)
+    try:
+        reply = started.query(b"\\status\\", timeout=1.0, tries=2)
+        assert len(reply) <= 1400
+        fields = reply.decode().split("\\")[1:]
+        keys = parse_pairs(fields)
+        assert keys["numplayers"] == "32"
+        assert keys["player_0"] == "Player1"
+        rows = [key for key in keys if key.startswith("player_") and key != "player_flags"]
+        assert 16 <= len(rows) < 32
+        last = len(rows) - 1
+        # (each row sent is whole)
+        assert all(f"{column}_{last}" in keys for column in ("player", "score", "ping", "team"))
+        assert fields[-4:-2] == ["final", ""]
+        assert keys["queryid"].endswith(".1")
     finally:
         started.stop()
 

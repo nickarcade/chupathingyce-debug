@@ -16,6 +16,11 @@ controller emulation (see sdl_platform.c).
 /* the window closed, or the game was told to quit: logs "window closed",
 lets go of the OpenGL context and the window, and exits (sdl_platform.c) */
 void platform_exit_window_closed(void);
+/* the OpenGL context let go of and the window destroyed before an exit that
+starts the game again (as platform_exit_window_closed does): an overlay
+hooked into OpenGL (MangoHud) crashed on a context still current as the
+process went down */
+void platform_release_window(void);
 
 struct platform_input_state
 {
@@ -138,6 +143,8 @@ int platform_display_resolutions(long *widths, long *heights, int maximum);
 /* the size Native is: the window's display's own, in pixels; 0 if not
 known (Android) */
 int platform_display_native_size(long *width, long *height);
+/* whether fullscreen can set the refresh rate: Windows, and an X server's own display */
+int platform_refresh_rates_settable(void);
 /* Video Setup's window sizes: those of each shape (4:3, 16:10, 16:9, 21:9)
 that fit the desktop, and display.window_size's; how many. None on
 Android. */
@@ -248,6 +255,9 @@ BOOL platform_next_keystroke(struct platform_keystroke *keystroke);
 as the keyboard's would be, into the keystrokes the game reads (a text
 box's, the console's); modifiers are SDL's (SDL_KMOD_*) */
 void platform_test_keystroke(int scancode, int modifiers);
+/* the same, a key's press or its letting go alone (hold:'s, held between
+them) */
+void platform_test_key(int scancode, int modifiers, int down);
 /* nonzero when a key, mouse button or touch was pressed since the last call
 (which forgets them): a movie's skip (bink_playback.c) */
 int platform_movie_skip_pressed(void);

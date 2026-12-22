@@ -349,8 +349,6 @@ int console_link_parse_profile(const char *reply, char *handle, char *display, c
 
 /* ---------- the console */
 
-#ifndef CONSOLE_LINK_PURE
-
 #define POLL_INTERVAL 3000
 #define REFRESH_INTERVAL 60000
 #define REPLY_SIZE 1024
@@ -402,6 +400,9 @@ static void log_line(const char *text)
 		port->write_log(text);
 }
 
+/* (over HTTPS once the port has it, and then only over HTTPS: a request
+that fails there is not sent again over plain HTTP. Plain HTTP on a console
+is for the public game list alone; tools/test_console_plain_list_only.py) */
 static int send_request(const char *path, const char *body, int *status)
 {
 	int (*request)(const char *, const char *, int *, char *, int) =
@@ -1036,5 +1037,3 @@ int console_link_sign_linked(const void *message, int size, char *signature_hex)
 	wipe(seed, (int)sizeof(seed));
 	return 1;
 }
-
-#endif

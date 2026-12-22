@@ -445,6 +445,12 @@ int posix_find_entry_case_insensitive(const char *directory, const char *name,
 	return 1;
 }
 
+int posix_stream_owner_only(void *stream)
+{
+	(void)stream;
+	return 0;
+}
+
 #ifdef HALO_64BIT
 void posix_describe_address(void *address, char *buffer, posix_ulong size)
 {
@@ -454,6 +460,22 @@ void posix_describe_address(void *address, char *buffer, posix_ulong size)
 	buffer[size - 1] = 0;
 }
 #endif
+
+int posix_code_address_offset(void const *address, char *module, unsigned long module_size,
+	unsigned long long *offset)
+{
+	(void)address;
+	(void)module;
+	(void)module_size;
+	(void)offset;
+	return 0;
+}
+
+int posix_thread_processor_microseconds(posix_ulong *microseconds)
+{
+	*microseconds = 0;
+	return 0;
+}
 #else
 /*
 WIN32_FILES.C
@@ -723,6 +745,13 @@ int posix_sync(int descriptor)
 	return _commit(descriptor);
 }
 
+int posix_stream_owner_only(void *stream)
+{
+	/* (a file's access is its folder's here, not a mode) */
+	(void)stream;
+	return 0;
+}
+
 int posix_replace_file(const char *from, const char *to)
 {
 	int attempt;
@@ -890,5 +919,40 @@ void posix_describe_address(void *address, char *buffer, posix_ulong size)
 	buffer[size - 1] = 0;
 }
 #endif
+
+/* a code address's module (its file name) and the offset in it, which the
+build's symbols (its PDB) name whatever address the module was loaded at; 0
+if no module has it (source/bitmaps/bitmaps.c) */
+int posix_code_address_offset(void const *address, char *module, unsigned long module_size,
+	unsigned long long *offset)
+{
+	HMODULE handle;
+	char path[MAX_PATH];
+	const char *name;
+
+	if (!module_size ||
+		!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+			(LPCSTR)address, &handle) ||
+		!GetModuleFileNameA(handle, path, sizeof(path)))
+	{
+		return 0;
+	}
+	path[sizeof(path) - 1] = 0;
+	name = strrchr(path, '\\');
+	name = name ? name + 1 : path;
+	_snprintf(module, module_size, "%s", name);
+	module[module_size - 1] = 0;
+	*offset = (unsigned long long)((char const *)address - (char const *)handle);
+	return 1;
+}
+
+/* (GetThreadTimes moves only at the scheduler's interval, about 16 ms, too
+coarse to time a 20 ms budget; and QueryThreadCycleTime's cycles aren't
+time: the caller keeps its wall clock) */
+int posix_thread_processor_microseconds(posix_ulong *microseconds)
+{
+	*microseconds = 0;
+	return 0;
+}
 
 #endif

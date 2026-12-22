@@ -81,6 +81,9 @@ enum
 
 	/* how many corrections are logged one by one, for each map or bsp */
 	MAXIMUM_LOGGED_CORRECTIONS = 64,
+	/* ... in Stubbs mode, whose maps' layouts are still being converted
+	(stubbs_mode.c): the rest are counted (tag_validate_logged_corrections) */
+	MAXIMUM_LOGGED_STUBBS_CORRECTIONS = 8,
 	MAXIMUM_MESSAGE_LENGTH = 512,
 
 	/* the claims: a bit for each byte of the largest tag cache a layout
@@ -92,8 +95,11 @@ enum
 	CLAIM_CACHE_SIZE = TAG_CACHE_MAXIMUM_SIZE > 0x02280000 ? TAG_CACHE_MAXIMUM_SIZE : 0x02280000,
 #elif defined(HALO_CUSTOM_EDITION)
 	CLAIM_CACHE_SIZE = TAG_CACHE_MAXIMUM_SIZE > 0x01700000 ? TAG_CACHE_MAXIMUM_SIZE : 0x01700000,
-#else
+#elif defined(HALO_CONSOLE_XBOX_TAG_CACHE)
 	CLAIM_CACHE_SIZE = TAG_CACHE_MAXIMUM_SIZE,
+#else
+	/* (the Asia release's, where the data folder's maps are its) */
+	CLAIM_CACHE_SIZE = TAG_CACHE_ASIA_SIZE,
 #endif
 	CLAIM_WORDS = CLAIM_CACHE_SIZE / CLAIM_BITS,
 
@@ -1332,6 +1338,40 @@ static struct tag_block const *block_index_target(
 
 /* a field's most elements or bytes in the layout being checked: the one
 given (the field's), or the layout's own (tag_schema_layout's field_maximum) */
+/* how many corrections are logged one by one, for each map or bsp: fewer
+in Stubbs mode, whose maps' layouts are still being converted, the rest
+counted in one line (tag_validate_corrections_counted) */
+static long tag_validate_logged_corrections(
+	void)
+{
+	return map_kind_mode_on(MAP_KIND_STUBBS) ? MAXIMUM_LOGGED_STUBBS_CORRECTIONS : MAXIMUM_LOGGED_CORRECTIONS;
+}
+
+/* (Stubbs mode) the corrections past those logged, counted in one line */
+static void tag_validate_corrections_counted(
+	char const *what,
+	long corrections)
+{
+	char message[MAXIMUM_MESSAGE_LENGTH];
+
+	if (!map_kind_mode_on(MAP_KIND_STUBBS) || corrections <= MAXIMUM_LOGGED_STUBBS_CORRECTIONS)
+		return;
+	snprintf(message, sizeof(message), "the map '%s' has %ld corrections%s, the first %d logged (Stubbs mode)",
+		tag_validate_globals.map_name, corrections, what, (int)MAXIMUM_LOGGED_STUBBS_CORRECTIONS);
+	tag_validate_report(message);
+}
+
+/* the layout of the mode's maps: Stubbs's, Shadowrun's, else the Xbox's */
+static struct tag_schema_layout const *tag_validate_mode_layout(
+	void)
+{
+	if (map_kind_mode_on(MAP_KIND_STUBBS))
+		return &tag_schema_stubbs_layout;
+	if (map_kind_mode_on(MAP_KIND_SHADOWRUN))
+		return &tag_schema_shadowrun_layout;
+	return &tag_schema_xbox_layout;
+}
+
 static long field_maximum(
 	struct tag_schema_field const *field,
 	long maximum)
@@ -1479,6 +1519,21 @@ static void validate_data_extent(
 				data->address = XBOX_ADDRESS(copy);
 			return;
 		}
+		/* port: (Halo Classic Hub's RNA Yard R6, a 2005 Shadowrun map,
+		put new tags in the bytes of its scenario's script syntax, which
+		has no node in use (its data array's count, a short at +0x2E, is
+		0): none, as a map with no scripts has) */
+		if (!validation->refused && map_kind_mode_on(MAP_KIND_SHADOWRUN) && field->name &&
+			!strcmp(field->name, "hs_syntax_data") && data->size >= 0x38 &&
+			region_contains(validation, xbox_pointer(data->address), 0x38) &&
+			*(short const *)((byte const *)xbox_pointer(data->address) + 0x2E) == 0)
+		{
+			tag_validate_correct(validation, "has %ld bytes at %08lx, no node in use, overlapping another's: none",
+				data->size, (unsigned long)data->address);
+			data->size = 0;
+			data->address = XBOX_NULL;
+			return;
+		}
 		if (!validation->refused && !overlap_data_none(validation, data))
 		{
 			tag_validate_refuse(validation, "has %ld bytes at %08lx, outside the tags or overlapping another's",
@@ -1545,6 +1600,16 @@ static void validate_value(
 	{
 		struct tag_reference *reference = (struct tag_reference *)address;
 
+		/* (the Shadowrun prototype's maps: a reference its 2004 build's tags
+		never set is all zeros, padding there - its 2005 build filled some,
+		tag_schema_shadowrun.c -: none, as it reads it, and no correction) */
+		if (tag_validate_globals.layout->group_lists == tag_schema_shadowrun_group_lists && !reference->group_tag &&
+			!reference->name && !reference->name_length && !reference->index)
+		{
+			reference->name = XBOX_ADDRESS(tag_validate_empty_name);
+			reference->index = NONE;
+			break;
+		}
 		/* (a reference to no tag often has a name pointer that is not one,
 		in the retail maps too: only one to a tag counts as a correction) */
 		if (!string_valid(validation, xbox_pointer(reference->name)))
@@ -1966,7 +2031,7 @@ boolean tag_validate_tags_in(
 	/* (the layout, with the map's tag cache: kept, as the checks of its
 	structure bsps read it after this returns) */
 	static struct tag_schema_layout sized_layout;
-	struct tag_schema_layout const *layout = map_kind_mode_on(MAP_KIND_STUBBS) ? &tag_schema_stubbs_layout : &tag_schema_xbox_layout;
+	struct tag_schema_layout const *layout = tag_validate_mode_layout();
 
 	if (tag_cache_size == layout->tag_cache_size)
 		return tag_validate_tags_layout(layout, tag_header, tag_data_size, file_length, map_name);
@@ -2021,6 +2086,7 @@ boolean tag_validate_tags_layout(
 		valid = FALSE;
 	}
 	tag_validate_globals.corrections = corrections;
+	tag_validate_corrections_counted("", corrections);
 	if (tag_validate_copies.count)
 	{
 		char message[MAXIMUM_MESSAGE_LENGTH];
@@ -2099,7 +2165,7 @@ boolean tag_validate_other_tags(
 	memcpy(kept->claims, tag_validate_claims, sizeof(kept->claims));
 	memcpy(kept->shared_roots, tag_validate_shared_roots, sizeof(kept->shared_roots));
 	kept->copies = tag_validate_copies;
-	valid = tag_validate_tags_layout(map_kind_mode_on(MAP_KIND_STUBBS) ? &tag_schema_stubbs_layout : &tag_schema_xbox_layout,
+	valid = tag_validate_tags_layout(tag_validate_mode_layout(),
 		tag_header, tag_data_size, file_length, map_name);
 	tag_validate_globals = kept->globals;
 	memcpy(tag_validate_shared_tags, kept->shared_tags, sizeof(kept->shared_tags));
@@ -2394,6 +2460,7 @@ boolean tag_validate_structure_bsp(
 			shared_overlaps_unchanged(&validation, tag_validate_tag_overlap_count);
 	}
 	tag_validate_globals.corrections += validation.corrections;
+	tag_validate_corrections_counted(" in a structure bsp", validation.corrections);
 
 	return !validation.refused;
 }
@@ -2511,13 +2578,14 @@ void tag_validate_correct(
 	}
 
 	validation->corrections++;
-	if (validation->corrections <= MAXIMUM_LOGGED_CORRECTIONS)
+	if (validation->corrections <= tag_validate_logged_corrections())
 	{
 		va_start(arguments, format);
 		validation_message(validation, "is corrected", format, arguments);
 		va_end(arguments);
 	}
-	else if (validation->corrections == MAXIMUM_LOGGED_CORRECTIONS + 1)
+	else if (validation->corrections == tag_validate_logged_corrections() + 1 &&
+		!map_kind_mode_on(MAP_KIND_STUBBS))
 	{
 		char message[MAXIMUM_MESSAGE_LENGTH];
 

@@ -1218,7 +1218,8 @@ int map_download_setting(void)
 
 void map_download_set_setting(int setting)
 {
-	config_write("network.map_downloads", map_archive_setting_word(setting));
+	/* (MAP DOWNLOADS, for playlists too: config_map_downloads_choose) */
+	config_map_downloads_choose(map_archive_setting_word(setting));
 }
 
 int map_download_possible(const char *name)
@@ -1329,6 +1330,15 @@ int map_download_host_setting(void)
 	return map_host_setting_from(config_string("network.map_downloads_from_host"));
 #else
 	return MAP_HOST_DOWNLOADS_OFF;
+#endif
+}
+
+int map_download_host_first(void)
+{
+#ifdef HALO_HOST_MAP_DOWNLOADS
+	return !config_chosen("network.map_downloads_from_host");
+#else
+	return 0;
 #endif
 }
 

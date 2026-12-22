@@ -183,7 +183,10 @@ unsigned long opensauce_maps_header_tag_cache_size(
 	return custom_edition_size;
 }
 
-boolean opensauce_maps_session_is_online(
+/* whether a session is an online one: a game hosted for the internet
+(Online Games, online co-op, a dedicated server), or one joined from the
+internet. Offline play and system link are not */
+static boolean opensauce_maps_session_is_online(
 	struct opensauce_maps_session const *session)
 {
 	if (!session)
@@ -233,14 +236,6 @@ short opensauce_maps_online_rule(
 		session->hosting ? "a dedicated server hosts them online with opensauce_maps on" :
 		"they play online only with a Chupathingy host that has this file");
 	return _opensauce_online_refused;
-}
-
-boolean opensauce_maps_online_allows(
-	char const *map_name,
-	unsigned short flags,
-	struct opensauce_maps_session const *session)
-{
-	return opensauce_maps_online_rule(map_name, flags, FALSE, session) == _opensauce_online_allowed;
 }
 
 boolean opensauce_maps_header_online_allows(

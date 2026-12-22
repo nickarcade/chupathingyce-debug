@@ -206,6 +206,7 @@ symbols in this file:
 #include "equipment.h"
 #include "weapon_datum_flags.h"
 #include "weapon_definitions.h"
+#include "headhunter.h" /* port: port/linux/game/headhunter.c */
 #include "weapon_export_function_mode.h"
 #include "projectile_definitions.h"
 #include "projectiles.h"
@@ -246,6 +247,8 @@ short pal_tags_first_person_frames(long graph_index, short animation_index, shor
 
 #include "muzzle_lighting.h" /* port: port/linux/game/muzzle_lighting.c */
 #include "mcc_skulls.h" /* port: MCC's skulls on MCC maps */
+#include "shadowrun_mode.h" /* port: port/linux/game/shadowrun_mode.c */
+#include "shadowrun_abilities.h" /* port: port/linux/game/shadowrun_abilities.c */
 
 /* ---------- constants */
 
@@ -872,6 +875,26 @@ void weapon_melee_attack(
 	return;
 }
 
+/* (the platform layer's: port/linux/src/port_config.c) */
+int config_boolean(const char *name);
+unsigned long config_changes(void);
+
+/* port: game.weapon_tracking_fix, read once per change of the settings */
+static boolean weapon_tracking_fix(
+	void)
+{
+	static unsigned long read_at = (unsigned long)-1;
+	static boolean fix;
+
+	if (read_at != config_changes())
+	{
+		read_at = config_changes();
+		fix = config_boolean("game.weapon_tracking_fix") != 0;
+	}
+
+	return fix;
+}
+
 boolean weapon_new(
 	long weapon_index)
 {
@@ -882,6 +905,14 @@ boolean weapon_new(
 
 	weapon->weapon.state = _weapon_state_idle;
 	weapon->weapon.overheated_effect_index = NONE;
+	/* port: a new weapon's memory is zeroed, so its tracked object reads as
+	object 0 with no salt, which matches whatever object is in the first slot
+	until a tracking trigger finishes. The Xbox game leaves it so, and so
+	does the default; game.weapon_tracking_fix starts it at nothing */
+	if (weapon_tracking_fix())
+	{
+		weapon->weapon.tracked_object_index = NONE;
+	}
 
 	for (magazine_index = 0; magazine_index<weapon_magazine_count(weapon_definition); ++magazine_index)
 	{
@@ -951,7 +982,9 @@ void weapon_delete(
 		Nothing follows that the check protects */
 		match_warn("c:\\halo\\SOURCE\\items\\weapons.c", 234, !weapon_is_flag(weapon_index));
 #else
-		match_assert("c:\\halo\\SOURCE\\items\\weapons.c", 234, !weapon_is_flag(weapon_index));
+		/* port: (but a Headhunter skull on the ground: headhunter.c) */
+		match_assert("c:\\halo\\SOURCE\\items\\weapons.c", 234,
+			!weapon_is_flag(weapon_index) || headhunter_can_delete_skull(weapon_index));
 #endif
 	}
 
@@ -2645,6 +2678,13 @@ static void trigger_create_projectiles(
 						trigger->error;
 
 					error= (1.0f-fraction)*trigger_definition->projectile_error_angle_lower_bound + fraction*trigger_definition->projectile_error_angle_upper_bound;
+				}
+
+				/* port: Shadowrun's Smartlink (2004's 0x1642D0: the weapon's
+				smart weapon data, its spread less, shadowrun_abilities.c) */
+				if (projectile_index==0 && unit && unit->unit.player_index!=NONE && shadowrun_mode_active())
+				{
+					error*= shadowrun_abilities_weapon_error_scale(unit->unit.player_index, weapon_index);
 				}
 
 				if (!TEST_FLAG(trigger_definition->flags, _weapon_trigger_use_error_when_unzoomed_bit) ||

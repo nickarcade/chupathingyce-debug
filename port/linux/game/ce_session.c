@@ -41,6 +41,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #if defined(HALO_GAME_BROWSER) && defined(HALO_CUSTOM_EDITION) && !defined(HALO_CONSOLE) && !defined(HALO_SWITCH_CONSOLE)
 
 #include "chat.h"
+#include "script_rcon.h"
 #include "ce_game.h"
 #include "ce_objects.h"
 #include "ce_replay.h"
@@ -656,8 +657,9 @@ static void begin_game(void)
 
 	if (refused != CE_SETTINGS_OK)
 	{
-		say(refused == CE_SETTINGS_ENGINE ? "Custom Edition server: a game type Custom Edition doesn't have" :
-			"Custom Edition server: its game is on another map than it named");
+		platform_log("Custom Edition server: the game's settings refused (%d)", refused);
+		say(refused == CE_SETTINGS_ENGINE ? "Can't join: this server's game type isn't supported." :
+			"Can't join: the server changed maps.");
 		ce_session_leave();
 		return;
 	}
@@ -754,12 +756,9 @@ static void on_event(void *context, int event, const struct ce_join *join)
 		break;
 	case CE_JOIN_EVENT_ENDED:
 	{
-		char line[128];
-
-		snprintf(line, sizeof(line), "Custom Edition server: left (reason %d, refusal %d)", join->ended_reason,
-			join->refusal);
+		platform_log("Custom Edition server: left (reason %d, refusal %d)", join->ended_reason, join->refusal);
 		if (!session.leaving)
-			say(line);
+			say("Left the Custom Edition server.");
 		end_game();
 		session.active = FALSE;
 		if (session.socket >= 0)
@@ -819,6 +818,12 @@ static void on_delta(void *context, const struct ce_delta *delta)
 		say(line);
 		break;
 	}
+	case 56:
+		/* (an rcon response: the server's scripts' line for our Chimera
+		scripts, then the console: script_rcon.c) */
+		text_of(delta, 0, text, sizeof(text));
+		script_rcon_line(text);
+		break;
 	case 35:
 	case 36:
 	{
@@ -1122,6 +1127,17 @@ void ce_session_tick(void)
 	input_send(unit_index);
 }
 
+boolean ce_session_rcon(char const *password, char const *command)
+{
+	unsigned char payload[128];
+	int length;
+
+	if (!session.active || !session.game_up)
+		return FALSE;
+	length = ce_input_rcon_payload(password, command, payload, (int)sizeof(payload));
+	return length > 0 && ce_join_send(&session.join, payload, length, 1, now_milliseconds());
+}
+
 void ce_session_leave(void)
 {
 	if (!session.active)
@@ -1159,6 +1175,13 @@ void ce_session_update(void)
 
 void ce_session_tick(void)
 {
+}
+
+boolean ce_session_rcon(char const *password, char const *command)
+{
+	(void)password;
+	(void)command;
+	return FALSE;
 }
 
 void ce_session_leave(void)

@@ -43,6 +43,7 @@ enum
 	/* the mode it is played in */
 	MAP_KIND_SPV3 = 1 << 8,            /* SPV3 mode (spv3_mode.h) */
 	MAP_KIND_STUBBS = 1 << 9,          /* Stubbs mode (stubbs_mode.h) */
+	MAP_KIND_SHADOWRUN = 1 << 10,      /* port: Shadowrun mode (shadowrun_mode.h) */
 
 	/* Halo PC's caches, both versions */
 	MAP_KIND_HALO_PC = MAP_KIND_CUSTOM_EDITION | MAP_KIND_HALOMD
@@ -81,13 +82,6 @@ void map_kind_mcc_unloaded(
 /* an OpenSauce map unloaded (opensauce_map.c) */
 void map_kind_opensauce_unloaded(
 	void);
-
-/* kinds as words for the log ("custom edition, opensauce, spv3"), in text
-(size bytes) */
-char const *map_kind_describe(
-	unsigned long kinds,
-	char *text,
-	long size);
 
 /* ---------- a mode's hooks
 

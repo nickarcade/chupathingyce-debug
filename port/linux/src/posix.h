@@ -58,10 +58,18 @@ int posix_set_file_times(const char *path,
 /* names the code at an address (a symbol, or module+offset) without
 allocating, for crash backtraces */
 void posix_describe_address(void *address, char *buffer, posix_ulong size);
+/* a code address's module and its offset in it; 0 if no module has it */
+int posix_code_address_offset(void const *address, char *module, unsigned long module_size,
+	unsigned long long *offset);
 
 int posix_seek(int descriptor, posix_long offset_low, posix_long offset_high, int whence,
 	posix_ulong *position_low, posix_ulong *position_high);
 int posix_truncate(int descriptor, posix_ulong size_low, posix_ulong size_high);
+
+/* the calling thread's processor time in microseconds (wrapping), apart
+from the time the machine gave anything else: 1, or 0 where the system has
+no clock for it fine enough to time a few milliseconds */
+int posix_thread_processor_microseconds(posix_ulong *microseconds);
 
 /* free and total bytes on the file system holding path */
 int posix_disk_space(const char *path,
@@ -98,6 +106,10 @@ int posix_remove_link(const char *path);
 /* the file's data written through to the disk (fsync; F_FULLFSYNC on
 macOS, FlushFileBuffers on Windows); 0 on success */
 int posix_sync(int descriptor);
+/* an open stdio file (a FILE *) made its owner's alone to read and write
+(mode 0600); 0 on success. Nothing on Windows, where a file's access is its
+folder's */
+int posix_stream_owner_only(void *stream);
 /* renames the file from to to in one step, replacing a file there (rename;
 MoveFileExA with MOVEFILE_REPLACE_EXISTING on Windows, whose rename never
 replaces one); 0 on success */

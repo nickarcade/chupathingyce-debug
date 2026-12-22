@@ -228,6 +228,15 @@ its host's notices there, its chat (_distributed_message_notice, as OpenCE's
 servers send their server messages): printable ASCII, cut to the notice's
 159 characters */
 void distributed_send_notice_to_machine(long machine_index, char const *text);
+/* (the host) a player's multi-kill as everyone's chat shows it, as the
+announcer names it (game_engine.c): two kills a Double Kill, three a Triple
+Kill, four or more a Killtacular; nothing on a client, or with the host's
+announcer setting off (chat.h's chat_host_announcer) */
+void distributed_announce_multiple_kills(long player_index, short multiple_kills);
+/* (the host) a player's kills in a row among everyone's chat lines, as the
+announcer names them: five a Killing Spree, each five more Running Riot;
+nothing on a client, or with the announcer setting off */
+void distributed_announce_kills_in_a_row(long player_index, short kills_in_a_row);
 /* the player at an absolute index, or NULL */
 struct player_datum *distributed_player(short player_index);
 /* a player's absolute index for a message, NO_PLAYER for none; and back */
@@ -248,6 +257,9 @@ short distributed_client_machines(long *machine_indices, short maximum);
 /* (the host) how long a message takes that client and its answer back, in
 ticks (and its jitter), as its players' input messages tell */
 real distributed_machine_round_trip_ticks(long machine_index);
+/* (the host) that client's round trip, in ticks, smoothed, and its jitter
+apart (the default's, and half of it, before it is measured) */
+void distributed_machine_round_trip(long machine_index, real *average, real *deviation);
 /* (a client) the host's latest tick it has had a message of, NONE for none */
 long distributed_latest_host_time(void);
 /* (a client) how long the host takes to have this machine's players and
@@ -260,6 +272,9 @@ long distributed_host_silent_milliseconds(void);
 back, as the host measures it) in milliseconds: 0 for the host's own
 players, NONE before it is known */
 long distributed_player_ping(short player_index);
+/* (the host) a client machine's round trip in milliseconds as it measures it,
+NONE before it is known */
+long distributed_machine_ping_milliseconds(long machine_index);
 /* (the host, in its tick) the client machine a player is on, NONE for none
 (the host's own players') */
 long distributed_player_machine(short player_index);
@@ -380,9 +395,6 @@ void network_objects_apply_vehicle_predictions(void);
 word network_objects_entry_size(byte type);
 /* whether this client has the host's object at this index */
 boolean network_objects_client_has(long object_index);
-/* moves the object where the host has it, drawn gliding from where it was */
-void network_objects_correct(long object_index, real_point3d const *position, real_vector3d const *forward,
-	real_vector3d const *up, real_vector3d const *velocity, real_vector3d const *angular_velocity);
 /* ... or, within blend_distance of it, half of the way there (drawn as it
 moves); TRUE when it was put there */
 boolean network_objects_reconcile(long object_index, real_point3d const *position, real_vector3d const *forward,
@@ -529,5 +541,19 @@ little-endian machine */
 #define distributed_put_parts(cursor, data, size, part) distributed_put(cursor, data, size)
 #define distributed_take_parts(cursor, end, data, size, part) distributed_take(cursor, end, data, size)
 #endif
+
+/* port: OpenCE's lobby kinds (network_rules.h's NETWORK_RULES_LOBBY_*):
+one entry (body_size bytes) sent reliably to the machine, or the host (NONE),
+under a header of no tick and no checkpoint, as the game's layout has it (the
+size sent, 0 for none); and a message heard (from the machine, or the host,
+NONE): TRUE when it is one of the lobby kinds, handled (the chat bridge's,
+opence_wire_lobby.c's) or dropped (in a round, or not over the sender's
+stream) */
+int network_distributed_lobby_send(long machine_index, byte type, void const *body, int body_size);
+/* ... whether this machine is between a network game's rounds, in its lobby
+(the main menu's scene runs behind it as a game) or loading the next: no
+round is played */
+boolean network_distributed_between_rounds(void);
+boolean network_distributed_lobby_message(long machine_index, void const *message, word size, boolean from_stream);
 
 #endif // __NETWORK_DISTRIBUTED_H

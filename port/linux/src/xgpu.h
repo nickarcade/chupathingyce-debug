@@ -80,7 +80,7 @@ extern struct xgpu_capabilities xgpu_capabilities;
 
 /* port/android/guest/runtime/guest_host.h */
 int host_gl_has_extension(const char *name);
-void host_gl_read_buffer(unsigned int buffer, unsigned int offset, unsigned int size, void *data);
+int host_gl_read_buffer(unsigned int buffer, unsigned int offset, unsigned int size, void *data);
 void host_gl_buffer_write(unsigned int target, unsigned int offset, unsigned int size, const void *data);
 void host_gl_fence_frame(unsigned int slot);
 void host_gl_wait_frame(unsigned int slot);
@@ -301,6 +301,9 @@ as RGBA bytes with rows from the top; NULL for one it does not read (a cube,
 a volume, a palette's, larger than 1024 square) or without memory. The
 caller frees it */
 unsigned char *xgpu_texture_rgba(const DWORD *resource, unsigned long *width, unsigned long *height);
+/* the pixels of the high-res texture that stands for the resource's (a
+menu's title: hud_hires.c), as the texture cache draws it; NULL for none */
+unsigned char *xgpu_texture_override_rgba(const DWORD *resource, unsigned long *width, unsigned long *height);
 unsigned char *xgpu_texture_rgba_palette(const DWORD *resource, const D3DCOLOR *palette, unsigned long *width,
 	unsigned long *height);
 
@@ -398,6 +401,10 @@ void xgpu_vulkan_texture_rows(unsigned int name, unsigned long top, unsigned lon
 	const unsigned char *rgba);
 void xgpu_vulkan_texture_delete(unsigned int name);
 #endif
+/* the renderer drawing now, as a word (title_overrides.h): bgfx's backend
+("metal", "vulkan", "d3d11", "d3d12", "bgfx-gl"), "opengl", "native-vulkan"
+(the Android app's own) or "native" (a console's) */
+const char *xgpu_renderer_word(void);
 #ifdef HALO_BGFX
 /* display.renderer is "bgfx": the bgfx test backend draws instead of OpenGL
 (d3d8_bgfx.inl), from platform_video_initialize on */

@@ -40,6 +40,10 @@ void platform_log(const char *format, ...) __attribute__((format(printf, 1, 2)))
 until 0 (xbox_kernel.c) */
 void platform_log_durable(int on);
 
+/* from now on platform_log writes standard error alone, no log file (the
+dedicated server's --version, cmd and token: server_platform.c) */
+void platform_log_stderr_only(void);
+
 /* reports an SDK entry point the Linux port does not implement, once per
 name; the caller then behaves as a failing or empty call */
 void platform_unimplemented(const char *name);
@@ -205,6 +209,17 @@ mode's profiles and saved games stay apart from Halo's (Stubbs mode:
 port/linux/game/stubbs_campaign.c). Empty or NULL (the start): the save root
 itself. Set before the game opens a file on those drives */
 void platform_save_drive_folder(const char *folder);
+
+/* the games whose content is in a folder of their own in the data root,
+assets_<game> (one folder per game, its maps in assets_<game>/maps), by
+the map pack id the game reads them as (maps_<pack>, still read where
+assets_<game>/maps is not): the game's name for the index'th, NULL past
+the last. xbox_files.c keeps the list, so every game's move shares it */
+const char *platform_game_assets_game(int index, const char **pack);
+
+/* whether the data root has assets_<game>/maps for a pack id (the game's
+name in game, its size game_size), else FALSE */
+int platform_game_assets_present(const char *pack, char *game, unsigned long game_size);
 /* one of the game's own folders (port_folders.h: data/ and logs/ in the
 data root, cache/ and private/ in the save root, or paths.logs and
 paths.cache), made if need be */
@@ -286,7 +301,7 @@ whose window is in their own Xbox address space and backed only where it is
 written (xbox_memory.c): the 64-bit desktop clients and Android's, not the
 dedicated server, iOS and tvOS (their memory limits) or a console port; the
 same test as halo_port_capacity.h's texture cache, and
-port/windows/src/win32_memory_watch.c has the same (tools/test_texture_cache_platforms.py) */
+port/windows/src/win32_memory_watch.c has the same */
 #if defined(HALO_64BIT) && !defined(HALO_SERVER) && !defined(HALO_CONSOLE) && !defined(HALO_XBOX_CONSOLE) && \
 	!defined(HALO_CONSOLE_GL_LAYER) && !defined(HALO_IOS) && !defined(HALO_TVOS)
 #define PLATFORM_CONTIGUOUS_SIZE 0x40000000U

@@ -35,6 +35,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #include "map_kind.h"
 #include "halo_map_families.h"
 #include "content_map_header.h"
+#include "title_overrides.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -61,6 +62,8 @@ static struct
 } map_kind_globals;
 
 /* ---------- private code */
+
+static char const *map_kind_describe(unsigned long kinds, char *text, long size);
 
 /* the kinds of the modes on */
 static unsigned long map_kind_modes_on(
@@ -175,7 +178,9 @@ void map_kind_opensauce_unloaded(
 	map_kind_flags &= ~(unsigned long)MAP_KIND_OPENSAUCE;
 }
 
-char const *map_kind_describe(
+/* kinds as words for the log ("custom edition, opensauce, spv3"), in text
+(size bytes) */
+static char const *map_kind_describe(
 	unsigned long kinds,
 	char *text,
 	long size)
@@ -196,6 +201,7 @@ char const *map_kind_describe(
 		{ MAP_KIND_DOWNLOADED, "downloaded" },
 		{ MAP_KIND_SPV3, "spv3" },
 		{ MAP_KIND_STUBBS, "stubbs" },
+		{ MAP_KIND_SHADOWRUN, "shadowrun" },
 	};
 	long length = 0;
 	size_t index;
@@ -449,4 +455,20 @@ void map_kind_resource_miss(
 		if (mode->resource_miss)
 			mode->resource_miss(kind, tag_name);
 	}
+}
+
+/* the content played now, for the settings a title needs different on a
+renderer (title_overrides.c; the title itself is titles.c's
+title_current): SPV3 while its mode is on, OpenSauce while a map with its
+header is open */
+unsigned title_overrides_content_now(
+	void)
+{
+	unsigned content = 0;
+
+	if (map_kind_mode_on(MAP_KIND_SPV3))
+		content |= TITLE_CONTENT_SPV3;
+	if (map_kind_is(MAP_KIND_OPENSAUCE))
+		content |= TITLE_CONTENT_OPENSAUCE;
+	return content;
 }
