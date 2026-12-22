@@ -11073,12 +11073,10 @@ void render_ui_widgets(
 		if (shadowrun_mode_active() && !menu_screens_active())
 		{
 			extern void shadowrun_settings_pause_prompt(long screen_tag);
-#if defined(HALO_GUIDE) && (!defined(HALO_MCC) || HALO_MCC)
+#ifdef HALO_GUIDE
 			long ui_widget_port_active_screen_tag(void);
 
 			shadowrun_settings_pause_prompt(ui_widget_port_active_screen_tag());
-#else
-			shadowrun_settings_pause_prompt(NONE);
 #endif
 		}
 		/* (the Xbox's menus' Select Map: its set and Y=SEARCH over the
@@ -12707,7 +12705,7 @@ void process_ui_widgets(
 	return;
 }
 
-#if defined(HALO_GUIDE) && (!defined(HALO_MCC) || HALO_MCC)
+#ifdef HALO_GUIDE
 /* port: the screen the Delta Guide's Workshop PLAY opened
 (port/linux/game/menu_functions.c): the first player's screen now, and
 whether a screen is still up or behind the one up (its history, which back
@@ -12742,7 +12740,9 @@ boolean ui_widget_port_screen_shown_or_behind(
 	}
 	return FALSE;
 }
+#endif
 
+#if defined(HALO_GUIDE) && (!defined(HALO_MCC) || HALO_MCC)
 /* the last part of a widget's name (multiplayer_type_select_screen): the
 same screen in another menu set has it too */
 static char const *widget_name_last_part(
