@@ -409,6 +409,9 @@ static struct
 	addresses came), and the tunnel then could not reach it */
 	int join_host_answered;
 	int join_punch_failed;
+	/* hosting: players whose join this host answered, and whose tunnel
+	never got through (p2p_take_failed_joins) */
+	int failed_joins;
 	/* the invite joined is a public game's, without a password: a listing's
 	(the game list's, the server browser's open one) or Discord's Join. A
 	player in the game shares it on Discord too: the host makes a new one
@@ -1338,6 +1341,9 @@ static void update_peers(void)
 		}
 		else if (elapsed(peer->offered_time, PUNCH_TIMEOUT))
 		{
+			/* (a player's: a join this host answered) */
+			if (!peer->is_host && p2p.hosting)
+				p2p.failed_joins++;
 			drop_peer(peer, "could not connect (a strict NAT on this side, the other or both; "
 				"network.allow_upnp, or network.tunnel_port forwarded on either router, can help)");
 		}
@@ -2919,6 +2925,17 @@ int p2p_join_failure(void)
 		failure = P2P_JOIN_NO_CONNECTION;
 	pthread_mutex_unlock(&p2p_lock);
 	return failure;
+}
+
+int p2p_take_failed_joins(void)
+{
+	int count;
+
+	pthread_mutex_lock(&p2p_lock);
+	count = p2p.failed_joins;
+	p2p.failed_joins = 0;
+	pthread_mutex_unlock(&p2p_lock);
+	return count;
 }
 
 #ifdef HALO_GAME_BROWSER
@@ -4742,4 +4759,27 @@ void p2p_initialize(unsigned long local_address)
 	}
 	else if (command_line_invite(invite, sizeof(invite)))
 		p2p_link_opened(invite, 0);
+	/* (a listed game of another title, this copy started in its mode to
+	join it: launcher.c's launcher_switch_title) */
+	else if (getenv("HALO_TITLE_JOIN") && getenv("HALO_TITLE_JOIN")[0] &&
+		strlen(getenv("HALO_TITLE_JOIN")) < sizeof(invite))
+	{
+		snprintf(invite, sizeof(invite), "%s", getenv("HALO_TITLE_JOIN"));
+#ifdef _WIN32
+		_putenv_s("HALO_TITLE_JOIN", "");
+#else
+		unsetenv("HALO_TITLE_JOIN");
+#endif
+		p2p_link_opened(invite, 1);
+#ifdef HALO_HALO2
+		/* (Halo 2 mode's menu: this join taken as its own, h2_menu.c) */
+		{
+			void h2_menu_join_from_outside(int system_link);
+			unsigned char halo3_mode_active(void);
+
+			if (!halo3_mode_active())
+				h2_menu_join_from_outside(0);
+		}
+#endif
+	}
 }
